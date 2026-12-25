@@ -1,0 +1,319 @@
+// Data layer. All money is integer cents. Dates are local "YYYY-MM-DDTHH:mm".
+import { DEFAULT_WALLET_KEYWORDS, DEFAULT_CATEGORY_KEYWORDS } from "./parser.js";
+
+export const STORAGE_KEY = "duit_v1";
+
+export const WALLET_TYPES = {
+  ewallet: "電子錢包",
+  bank: "銀行",
+  cash: "現金",
+  credit: "信用 / PayLater",
+  other: "其他",
+};
+
+export const COLORS = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647", "#0f4a96", "#555555"];
+
+export function uid() {
+  return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+}
+
+export function pad(n) { return String(n).padStart(2, "0"); }
+
+export function nowLocal(d = new Date()) {
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+export function todayStr(d = new Date()) { return nowLocal(d).slice(0, 10); }
+
+export function monthKey(d = new Date()) { return nowLocal(d).slice(0, 7); }
+
+export function shiftMonth(key, delta) {
+  const [y, m] = key.split("-").map(Number);
+  const d = new Date(y, m - 1 + delta, 1);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
+}
+
+// Same day-of-month `n` months later, clamped to the month's last day (31 Jan + 1 = 28/29 Feb).
+export function addMonths(dateStr, n) {
+  const [y, m, d] = dateStr.slice(0, 10).split("-").map(Number);
+  const first = new Date(y, m - 1 + n, 1);
+  const last = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
+  return `${first.getFullYear()}-${pad(first.getMonth() + 1)}-${pad(Math.min(d, last))}`;
+}
+
+export function defaultState() {
+  const w = (id, name, type, color, keywords) => ({ id, name, type, color, opening: 0, keywords, archived: false });
+  const c = (id, name, emoji, kind = "expense") => ({ id, name, emoji, kind, keywords: DEFAULT_CATEGORY_KEYWORDS[id] || [] });
+  return {
+    version: 1,
+    wallets: [
+      w("tng", "TNG eWallet", "ewallet", COLORS[0], DEFAULT_WALLET_KEYWORDS.tng),
+      w("shopeepay", "ShopeePay", "ewallet", COLORS[1], DEFAULT_WALLET_KEYWORDS.shopeepay),
+      w("spaylater", "SPayLater", "credit", COLORS[7], DEFAULT_WALLET_KEYWORDS.spaylater),
+      w("grabpay", "GrabPay", "ewallet", COLORS[5], DEFAULT_WALLET_KEYWORDS.grabpay),
+      w("bank", "銀行戶口", "bank", COLORS[8], DEFAULT_WALLET_KEYWORDS.bank),
+      w("card", "信用卡", "credit", COLORS[6], DEFAULT_WALLET_KEYWORDS.card),
+      w("cash", "現金", "cash", COLORS[2], []),
+    ],
+    categories: [
+      c("food", "餐飲", "🍽️"),
+      c("drinks", "飲料", "🧋"),
+      c("grocery", "日用雜貨", "🛒"),
+      c("transport", "交通", "🚗"),
+      c("shopping", "購物", "🛍️"),
+      c("bills", "帳單", "💡"),
+      c("fun", "娛樂", "🎮"),
+      c("health", "醫療", "💊"),
+      c("installment", "分期還款", "📆"),
+      c("people", "轉給別人", "👤"),
+      c("other", "其他", "📦"),
+      c("salary", "薪水", "💼", "income"),
+      c("received", "收款", "💰", "income"),
+      c("refund", "退款", "↩️", "income"),
+      c("other_in", "其他收入", "✨", "income"),
+    ],
+    // tx: {id, type:'expense'|'income'|'transfer'|'repay'|'adjust', amount(cents, >0 except adjust),
+    //      walletId, toWalletId, categoryId, debtId, merchant, note, date, source:'manual'|'scan'}
+    txs: [],
+    // debt: {id, name, lender, total, periods, perPeriod, firstDue, paidBefore, countAs:'repayment'|'purchase',
+    //        categoryId, note, createdAt}
+    debts: [],
+    merchantMap: {},
+    settings: { token: "", apiBase: "", autoAccept: false },
+  };
+}
+
+export let lastLoadError = null;
+
+export function load(storage = globalThis.localStorage) {
+  let raw = null;
+  try {
+    raw = storage && storage.getItem(STORAGE_KEY);
+    if (!raw) return defaultState();
+    return migrate(JSON.parse(raw));
+  } catch (e) {
+    console.error("load failed", e);
+    lastLoadError = String(e.message || e);
+    // Keep the unreadable copy so the next save does not destroy it.
+    try { if (raw) storage.setItem(`${STORAGE_KEY}_corrupt_${Date.now()}`, raw); } catch { /* storage full */ }
+    return defaultState();
+  }
+}
+
+const ID_RE = /^[A-Za-z0-9_-]{1,40}$/;
+const DATE_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const TX_TYPES = ["expense", "income", "transfer", "repay", "adjust"];
+const isId = (x) => typeof x === "string" && ID_RE.test(x);
+const optId = (x) => (isId(x) ? x : null);
+const int = (x) => Number.isSafeInteger(x);
+const str = (x, max) => (typeof x === "string" ? x.slice(0, max) : "");
+const words = (a) => (Array.isArray(a) ? a.filter((k) => typeof k === "string" && k.trim()).slice(0, 100).map((k) => k.slice(0, 40).toLowerCase()) : []);
+
+function cleanWallet(w) {
+  if (!w || !isId(w.id) || !str(w.name, 60).trim()) return null;
+  return {
+    id: w.id, name: str(w.name, 60).trim(),
+    type: Object.hasOwn(WALLET_TYPES, w.type) ? w.type : "other",
+    color: /^#[0-9a-f]{6}$/i.test(w.color) ? w.color : COLORS[0],
+    opening: int(w.opening) ? w.opening : 0, keywords: words(w.keywords), archived: !!w.archived,
+  };
+}
+function cleanCategory(c) {
+  if (!c || !isId(c.id) || !str(c.name, 30).trim()) return null;
+  return { id: c.id, name: str(c.name, 30).trim(), emoji: str(c.emoji, 8) || "🏷️", kind: c.kind === "income" ? "income" : "expense", keywords: words(c.keywords) };
+}
+function cleanTx(t) {
+  if (!t || !isId(t.id) || !TX_TYPES.includes(t.type) || !int(t.amount) || typeof t.date !== "string" || !DATE_RE.test(t.date)) return null;
+  if (t.type === "adjust" ? t.amount === 0 : t.amount <= 0) return null;
+  const out = {
+    id: t.id, type: t.type, amount: t.amount, walletId: optId(t.walletId), toWalletId: optId(t.toWalletId),
+    categoryId: optId(t.categoryId), debtId: optId(t.debtId), merchant: str(t.merchant, 80), note: str(t.note, 200),
+    date: t.date, source: t.source === "scan" ? "scan" : "manual",
+  };
+  if (isId(t.inboxId)) out.inboxId = t.inboxId;
+  if (t.type === "transfer" && (!out.walletId || !out.toWalletId)) return null;
+  if (t.type === "repay" && !out.debtId) return null;
+  return out;
+}
+function cleanDebt(d) {
+  if (!d || !isId(d.id) || !str(d.name, 60).trim() || !int(d.total) || d.total <= 0) return null;
+  const periods = int(d.periods) && d.periods >= 0 && d.periods <= 120 ? d.periods : 0;
+  const perPeriod = int(d.perPeriod) && d.perPeriod > 0 ? d.perPeriod : periods ? Math.ceil(d.total / periods) : d.total;
+  return {
+    id: d.id, name: str(d.name, 60).trim(), lender: str(d.lender, 40), total: d.total, periods,
+    perPeriod: periods && perPeriod * (periods - 1) >= d.total ? Math.ceil(d.total / periods) : perPeriod,
+    firstDue: typeof d.firstDue === "string" && DAY_RE.test(d.firstDue) ? d.firstDue : "",
+    paidBefore: int(d.paidBefore) && d.paidBefore > 0 ? Math.min(d.paidBefore, d.total) : 0,
+    countAs: d.countAs === "purchase" ? "purchase" : "repayment",
+    categoryId: optId(d.categoryId) || "installment", note: str(d.note, 200), createdAt: str(d.createdAt, 20),
+  };
+}
+const cleanList = (a, fn) => {
+  if (!Array.isArray(a)) return { list: [], dropped: 0 };
+  const seen = new Set(), list = [];
+  for (const x of a) {
+    const c = fn(x);
+    if (c && !seen.has(c.id)) { seen.add(c.id); list.push(c); }
+  }
+  return { list, dropped: a.length - list.length };
+};
+
+/** Validates and repairs stored or imported data. Invalid records are dropped, never rendered. */
+export function migrate(s) {
+  const base = defaultState();
+  if (!s || typeof s !== "object") return base;
+  const wallets = cleanList(s.wallets, cleanWallet);
+  const categories = cleanList(s.categories, cleanCategory);
+  const txs = cleanList(s.txs, cleanTx);
+  const debts = cleanList(s.debts, cleanDebt);
+  const merchantMap = {};
+  if (s.merchantMap && typeof s.merchantMap === "object") {
+    for (const [k, v] of Object.entries(s.merchantMap)) if (isId(v) && k.length <= 80) merchantMap[k] = v;
+  }
+  const st = s.settings || {};
+  const state = {
+    version: 1,
+    wallets: wallets.list.length ? wallets.list : base.wallets,
+    categories: categories.list.some((c) => c.kind === "expense") && categories.list.some((c) => c.kind === "income") ? categories.list : base.categories,
+    txs: txs.list,
+    debts: debts.list,
+    merchantMap,
+    settings: { token: str(st.token, 100), apiBase: /^https:\/\/[^\s<>"']+$/.test(st.apiBase || "") ? str(st.apiBase, 200) : "", autoAccept: !!st.autoAccept, lastBackup: str(st.lastBackup, 20) },
+  };
+  Object.defineProperty(state, "dropped", { value: wallets.dropped + categories.dropped + txs.dropped + debts.dropped, enumerable: false });
+  return state;
+}
+
+export function save(state, storage = globalThis.localStorage) {
+  storage.setItem(STORAGE_KEY, JSON.stringify(state));
+}
+
+// ---------- wallets ----------
+
+export function walletBalance(state, walletId) {
+  const w = state.wallets.find((x) => x.id === walletId);
+  let bal = w ? w.opening || 0 : 0;
+  for (const t of state.txs) {
+    if (t.type === "income" && t.walletId === walletId) bal += t.amount;
+    else if ((t.type === "expense" || t.type === "repay") && t.walletId === walletId) bal -= t.amount;
+    else if (t.type === "transfer") {
+      if (t.walletId === walletId) bal -= t.amount;
+      if (t.toWalletId === walletId) bal += t.amount;
+    } else if (t.type === "adjust" && t.walletId === walletId) bal += t.amount;
+  }
+  return bal;
+}
+
+export function totals(state) {
+  let assets = 0, creditOwed = 0;
+  // Hidden wallets still count: hiding a card does not make its debt go away.
+  for (const w of state.wallets) {
+    const b = walletBalance(state, w.id);
+    if (b >= 0) assets += b; else creditOwed += -b;
+  }
+  const debtOwed = state.debts.reduce((s, d) => s + debtRemaining(state, d), 0);
+  return { assets, creditOwed, debtOwed, owed: creditOwed + debtOwed, net: assets - creditOwed - debtOwed };
+}
+
+// ---------- debts / installments ----------
+
+export function debtPaid(state, d) {
+  return (d.paidBefore || 0) + state.txs.filter((t) => t.type === "repay" && t.debtId === d.id).reduce((s, t) => s + t.amount, 0);
+}
+
+export function debtRemaining(state, d) {
+  return Math.max(0, d.total - debtPaid(state, d));
+}
+
+// Amount due for period i (0-based). The last period absorbs rounding.
+export function periodAmount(d, i) {
+  if (!d.periods) return d.total;
+  if (i === d.periods - 1) return d.total - d.perPeriod * (d.periods - 1);
+  return d.perPeriod;
+}
+
+export function schedule(state, d) {
+  if (!d.firstDue) return [];
+  // No periods but a due date = one lump-sum payment.
+  const n = d.periods || 1;
+  let paid = debtPaid(state, d);
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const amt = periodAmount(d, i);
+    const covered = Math.min(amt, Math.max(0, paid));
+    paid -= amt;
+    out.push({ index: i, due: addMonths(d.firstDue, i), amount: amt, paid: covered, done: covered >= amt });
+  }
+  return out;
+}
+
+// Next unpaid period, or null if done / no schedule.
+export function nextDue(state, d, today = todayStr()) {
+  if (debtRemaining(state, d) <= 0) return null;
+  const sch = schedule(state, d);
+  if (!sch.length) return null;
+  const p = sch.find((x) => !x.done);
+  if (!p) return null;
+  return { ...p, owing: p.amount - p.paid, overdue: p.due < today };
+}
+
+// What must be paid by the end of month `key` (includes anything overdue).
+export function dueByMonthEnd(state, d, key) {
+  const end = `${key}-31`;
+  return schedule(state, d).filter((p) => !p.done && p.due <= end).reduce((s, p) => s + p.amount - p.paid, 0);
+}
+
+// ---------- analysis ----------
+
+// Spending rows for analysis: expenses, plus repayments of debts that count as spending when repaid.
+export function spendingTxs(state) {
+  const debtById = Object.fromEntries(state.debts.map((d) => [d.id, d]));
+  const out = [];
+  for (const t of state.txs) {
+    if (t.type === "expense") out.push(t);
+    else if (t.type === "repay") {
+      const d = debtById[t.debtId];
+      if (!d || d.countAs !== "purchase") out.push({ ...t, categoryId: t.categoryId || (d && d.categoryId) || "installment", merchant: t.merchant || (d && d.name) || "" });
+    }
+  }
+  return out;
+}
+
+export function monthStats(state, key) {
+  const spend = spendingTxs(state).filter((t) => t.date.startsWith(key));
+  const income = state.txs.filter((t) => t.type === "income" && t.date.startsWith(key));
+  const sum = (a) => a.reduce((s, t) => s + t.amount, 0);
+  const group = (rows, keyFn) => {
+    const m = new Map();
+    for (const t of rows) {
+      const k = keyFn(t) || "";
+      m.set(k, (m.get(k) || 0) + t.amount);
+    }
+    return [...m.entries()].map(([k, v]) => ({ key: k, amount: v })).sort((a, b) => b.amount - a.amount);
+  };
+  return {
+    spent: sum(spend),
+    income: sum(income),
+    count: spend.length,
+    byCategory: group(spend, (t) => t.categoryId || "other"),
+    byWallet: group(spend, (t) => t.walletId || "_none"),
+    byMerchant: group(spend.filter((t) => t.merchant), (t) => t.merchant.trim()),
+    byDay: group(spend, (t) => t.date.slice(0, 10)),
+  };
+}
+
+// ---------- learning ----------
+
+export function learnMerchant(state, merchant, categoryId) {
+  const k = (merchant || "").toLowerCase().trim();
+  if (k && categoryId) state.merchantMap[k] = categoryId;
+}
+
+// Same rule as spendingTxs, for one record (list totals, filters).
+export function countsAsSpending(state, t) {
+  if (t.type === "expense") return true;
+  if (t.type !== "repay") return false;
+  const d = state.debts.find((x) => x.id === t.debtId);
+  return !d || d.countAs !== "purchase";
+}

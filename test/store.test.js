@@ -1,0 +1,105 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { defaultState, walletBalance, totals, schedule, nextDue, debtRemaining, dueByMonthEnd, monthStats, addMonths, shiftMonth } from "../public/store.js";
+
+test("addMonths clamps month end", () => {
+  assert.equal(addMonths("2026-01-31", 1), "2026-02-28");
+  assert.equal(addMonths("2026-11-15", 2), "2027-01-15");
+  assert.equal(shiftMonth("2026-01", -1), "2025-12");
+});
+
+test("wallet balances and totals", () => {
+  const s = defaultState();
+  s.wallets.find((w) => w.id === "tng").opening = 10000;
+  s.txs.push(
+    { id: "1", type: "expense", amount: 1250, walletId: "tng", date: "2026-12-01T10:00" },
+    { id: "2", type: "transfer", amount: 5000, walletId: "bank", toWalletId: "tng", date: "2026-12-02T10:00" },
+    { id: "3", type: "expense", amount: 8900, walletId: "spaylater", date: "2026-12-03T10:00" },
+    { id: "4", type: "adjust", amount: -50, walletId: "tng", date: "2026-12-04T10:00" },
+  );
+  assert.equal(walletBalance(s, "tng"), 10000 - 1250 + 5000 - 50);
+  assert.equal(walletBalance(s, "bank"), -5000);
+  assert.equal(walletBalance(s, "spaylater"), -8900);
+  const t = totals(s);
+  assert.equal(t.assets, 13700);
+  assert.equal(t.creditOwed, 13900);
+});
+
+test("installment schedule, rounding and partial payments", () => {
+  const s = defaultState();
+  const d = { id: "d1", name: "iPhone", total: 100000, periods: 3, perPeriod: 33333, firstDue: "2026-12-10", paidBefore: 0, countAs: "repayment", categoryId: "installment" };
+  s.debts.push(d);
+  let sch = schedule(s, d);
+  assert.deepEqual(sch.map((p) => p.amount), [33333, 33333, 33334]);
+  assert.equal(sch[2].due, "2027-02-10");
+
+  s.txs.push({ id: "r1", type: "repay", amount: 40000, walletId: "bank", debtId: "d1", date: "2026-12-09T09:00" });
+  sch = schedule(s, d);
+  assert.equal(sch[0].done, true);
+  assert.equal(sch[1].paid, 6667);
+  const nd = nextDue(s, d, "2026-12-20");
+  assert.equal(nd.index, 1);
+  assert.equal(nd.owing, 33333 - 6667);
+  assert.equal(nd.overdue, false);
+  assert.equal(debtRemaining(s, d), 60000);
+  assert.equal(dueByMonthEnd(s, d, "2026-12"), 0);
+  assert.equal(dueByMonthEnd(s, d, "2027-01"), 26666);
+});
+
+test("paidBefore counts for existing debts", () => {
+  const s = defaultState();
+  const d = { id: "d2", name: "Atome", total: 60000, periods: 6, perPeriod: 10000, firstDue: "2026-08-01", paidBefore: 30000, countAs: "repayment" };
+  s.debts.push(d);
+  const nd = nextDue(s, d, "2026-12-26");
+  assert.equal(nd.index, 3);
+  assert.equal(nd.due, "2026-11-01");
+  assert.equal(nd.overdue, true);
+});
+
+test("repayments count as spending only when countAs=repayment", () => {
+  const s = defaultState();
+  s.debts.push({ id: "a", name: "A", total: 1000, countAs: "repayment", categoryId: "installment" });
+  s.debts.push({ id: "b", name: "B", total: 1000, countAs: "purchase" });
+  s.txs.push(
+    { id: "1", type: "repay", amount: 300, debtId: "a", walletId: "bank", date: "2026-12-05T10:00" },
+    { id: "2", type: "repay", amount: 400, debtId: "b", walletId: "bank", date: "2026-12-05T10:00" },
+    { id: "3", type: "expense", amount: 1000, categoryId: "shopping", walletId: null, debtId: "b", date: "2026-12-01T10:00" },
+    { id: "4", type: "income", amount: 5000, walletId: "bank", date: "2026-12-01T10:00" },
+  );
+  const m = monthStats(s, "2026-12");
+  assert.equal(m.spent, 1300);
+  assert.equal(m.income, 5000);
+  assert.deepEqual(m.byCategory.map((c) => c.key), ["shopping", "installment"]);
+});
+
+// ---- regressions from tester report ----
+import { migrate, countsAsSpending } from "../public/store.js";
+
+test("hidden wallet still counts toward debt", () => {
+  const s = defaultState();
+  s.txs.push({ id: "c", type: "expense", amount: 50000, walletId: "card", date: "2026-12-01T10:00" });
+  s.wallets.find((w) => w.id === "card").archived = true;
+  assert.equal(totals(s).creditOwed, 50000);
+});
+
+test("migrate drops broken / hostile records", () => {
+  const m = migrate({
+    wallets: [],
+    txs: [{ id: "x", type: "expense", amount: 1 }, { id: "ok", type: "expense", amount: 100, date: "2026-12-01T10:00", walletId: "tng" }, { id: "<img src=x>", type: "expense", amount: 1, date: "2026-12-01T10:00" }],
+    categories: [{ id: "a", name: "A", emoji: "<img src=x onerror=alert(1)>", kind: "expense" }],
+    debts: [{ id: "d", name: "D", total: -5 }],
+  });
+  assert.equal(m.txs.length, 1);
+  assert.equal(m.wallets.length, defaultState().wallets.length);
+  assert.equal(m.debts.length, 0);
+  assert.equal(m.dropped, 3); // 2 txs + 1 debt; the odd emoji is truncated and escaped at render
+  assert.ok(m.categories.length > 1); // no income category -> defaults restored
+});
+
+test("countsAsSpending matches analysis rule", () => {
+  const s = defaultState();
+  s.debts.push({ id: "p", name: "P", total: 100, countAs: "purchase" }, { id: "r", name: "R", total: 100, countAs: "repayment" });
+  assert.equal(countsAsSpending(s, { type: "repay", debtId: "p" }), false);
+  assert.equal(countsAsSpending(s, { type: "repay", debtId: "r" }), true);
+  assert.equal(countsAsSpending(s, { type: "transfer" }), false);
+});

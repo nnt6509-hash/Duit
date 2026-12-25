@@ -1,0 +1,15 @@
+name = "duit"
+main = "worker/index.js"
+compatibility_date = "2025-09-01"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = ["/api/*"]
+
+# Create with: npx wrangler kv namespace create INBOX   then paste the id below.
+[[kv_namespaces]]
+binding = "INBOX"
+id = "PASTE_KV_NAMESPACE_ID_HERE"
+
+# Secret (not in this file): npx wrangler secret put INBOX_TOKEN
