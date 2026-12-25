@@ -16,7 +16,7 @@
 
 ## 線上版（GitHub Pages）
 
-https://kaizhenheah-prog.github.io/duit/ —— iPhone Safari 打開 → 分享 →「加入主畫面」。
+https://nnt6509-hash.github.io/Duit/ —— iPhone Safari 打開 → 分享 →「加入主畫面」。
 
 GitHub Pages 只放網頁，雙擊記帳用「剪貼簿模式」：捷徑截圖 → 擷取文字 → 拷貝 → 打開 Duit 按「貼上截圖記帳」。教學在 app 的設定裡。想要雙擊後不用開 app 就入帳，再照下面部署 Worker，在設定填伺服器網址。
 
