@@ -1,7 +1,12 @@
 // Data layer. All money is integer cents. Dates are local "YYYY-MM-DDTHH:mm".
 import { DEFAULT_WALLET_KEYWORDS, DEFAULT_CATEGORY_KEYWORDS } from "./parser.js";
 
+// NEVER change STORAGE_KEY: existing phones keep their data under it.
 export const STORAGE_KEY = "duit_v1";
+// Bump SCHEMA only together with a migration step in migrate() and a fixture test (test/fixtures).
+export const SCHEMA = 1;
+// Copies kept before anything risky happens; app.js moves them into the snapshot store (IndexedDB).
+export const PENDING_PREFIX = `${STORAGE_KEY}_snap_`;
 
 export const WALLET_TYPES = {
   ewallet: "電子錢包",
@@ -45,7 +50,7 @@ export function defaultState() {
   const w = (id, name, type, color, keywords) => ({ id, name, type, color, opening: 0, keywords, archived: false });
   const c = (id, name, emoji, kind = "expense") => ({ id, name, emoji, kind, keywords: DEFAULT_CATEGORY_KEYWORDS[id] || [] });
   return {
-    version: 1,
+    version: SCHEMA,
     wallets: [
       w("tng", "TNG eWallet", "ewallet", COLORS[0], DEFAULT_WALLET_KEYWORDS.tng),
       w("shopeepay", "ShopeePay", "ewallet", COLORS[1], DEFAULT_WALLET_KEYWORDS.shopeepay),
@@ -84,18 +89,42 @@ export function defaultState() {
 }
 
 export let lastLoadError = null;
+// Data written by a newer app version than this one: show it, never save over it.
+export let readOnly = false;
+// What load() had to protect: null | "upgrade" | "dropped" | "corrupt" | "newer"
+export let loadEvent = null;
+
+function keepCopy(storage, reason, raw) {
+  try { storage.setItem(`${PENDING_PREFIX}${reason}_${Date.now()}`, raw); return true; } catch { return false; /* storage full */ }
+}
 
 export function load(storage = globalThis.localStorage) {
   let raw = null;
+  lastLoadError = null; readOnly = false; loadEvent = null;
   try {
     raw = storage && storage.getItem(STORAGE_KEY);
     if (!raw) return defaultState();
-    return migrate(JSON.parse(raw));
+    const parsed = JSON.parse(raw);
+    const stored = Number(parsed && parsed.version) || 0;
+    if (stored > SCHEMA) {
+      // An older cached copy of the app opened newer data (e.g. offline right after an update).
+      readOnly = true; loadEvent = "newer";
+      return migrate(parsed);
+    }
+    const state = migrate(parsed);
+    if (stored < SCHEMA) {
+      loadEvent = "upgrade";
+      // Write the upgraded format only once the old copy is safely kept.
+      if (keepCopy(storage, "upgrade", raw)) { try { storage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch { /* keep old */ } }
+    }
+    else if (state.dropped) { loadEvent = "dropped"; keepCopy(storage, "dropped", raw); }
+    return state;
   } catch (e) {
     console.error("load failed", e);
     lastLoadError = String(e.message || e);
+    loadEvent = "corrupt";
     // Keep the unreadable copy so the next save does not destroy it.
-    try { if (raw) storage.setItem(`${STORAGE_KEY}_corrupt_${Date.now()}`, raw); } catch { /* storage full */ }
+    if (raw) keepCopy(storage, "corrupt", raw);
     return defaultState();
   }
 }
@@ -173,7 +202,7 @@ export function migrate(s) {
   }
   const st = s.settings || {};
   const state = {
-    version: 1,
+    version: SCHEMA,
     wallets: wallets.list.length ? wallets.list : base.wallets,
     categories: categories.list.some((c) => c.kind === "expense") && categories.list.some((c) => c.kind === "income") ? categories.list : base.categories,
     txs: txs.list,
@@ -186,7 +215,16 @@ export function migrate(s) {
 }
 
 export function save(state, storage = globalThis.localStorage) {
+  if (readOnly) throw new Error("這份資料是新版 app 存的，請連上網路重新打開 Duit 更新後再改");
   storage.setItem(STORAGE_KEY, JSON.stringify(state));
+}
+
+// Lets the user leave read-only mode on purpose (after an update failed to load).
+export function clearReadOnly() { readOnly = false; }
+
+/** Short summary for snapshot lists. */
+export function summarize(state) {
+  return { txs: state.txs.length, wallets: state.wallets.length, debts: state.debts.length };
 }
 
 // ---------- wallets ----------
