@@ -1,0 +1,565 @@
+{
+ "version": 1,
+ "wallets": [
+  {
+   "id": "tng",
+   "name": "TNG eWallet",
+   "type": "ewallet",
+   "color": "#257de0",
+   "opening": 15000,
+   "keywords": [
+    "touch 'n go",
+    "touch n go",
+    "touchngo",
+    "tng ewallet",
+    "tng",
+    "go+",
+    "goplus"
+   ],
+   "archived": false
+  },
+  {
+   "id": "shopeepay",
+   "name": "ShopeePay",
+   "type": "ewallet",
+   "color": "#f47230",
+   "opening": 0,
+   "keywords": [
+    "shopeepay",
+    "shopee pay"
+   ],
+   "archived": false
+  },
+  {
+   "id": "spaylater",
+   "name": "SPayLater",
+   "type": "credit",
+   "color": "#ec4647",
+   "opening": 0,
+   "keywords": [
+    "spaylater",
+    "shopee paylater",
+    "s paylater"
+   ],
+   "archived": false
+  },
+  {
+   "id": "grabpay",
+   "name": "GrabPay",
+   "type": "ewallet",
+   "color": "#008a17",
+   "opening": 0,
+   "keywords": [
+    "grabpay",
+    "grab pay"
+   ],
+   "archived": false
+  },
+  {
+   "id": "bank",
+   "name": "銀行戶口",
+   "type": "bank",
+   "color": "#0f4a96",
+   "opening": 0,
+   "keywords": [
+    "maybank",
+    "mae",
+    "cimb",
+    "public bank",
+    "pbe",
+    "rhb",
+    "hong leong",
+    "ambank",
+    "bank islam",
+    "bsn",
+    "uob",
+    "ocbc",
+    "hsbc",
+    "alliance bank",
+    "affin",
+    "gxbank",
+    "aeon bank",
+    "boost bank"
+   ],
+   "archived": false
+  },
+  {
+   "id": "card",
+   "name": "信用卡",
+   "type": "credit",
+   "color": "#6a4ce2",
+   "opening": 0,
+   "keywords": [
+    "credit card",
+    "visa",
+    "mastercard",
+    "amex"
+   ],
+   "archived": false
+  },
+  {
+   "id": "cash",
+   "name": "現金",
+   "type": "cash",
+   "color": "#00b894",
+   "opening": 0,
+   "keywords": [],
+   "archived": false
+  },
+  {
+   "id": "w_maybank2",
+   "name": "Maybank 儲蓄",
+   "type": "bank",
+   "color": "#257de0",
+   "opening": 250000,
+   "keywords": [
+    "maybank savings"
+   ],
+   "archived": true
+  }
+ ],
+ "categories": [
+  {
+   "id": "food",
+   "name": "餐飲",
+   "emoji": "🍽️",
+   "kind": "expense",
+   "keywords": [
+    "mcdonald",
+    "kfc",
+    "restoran",
+    "restaurant",
+    "grabfood",
+    "grab food",
+    "foodpanda",
+    "shopeefood",
+    "shopee food",
+    "nasi",
+    "mamak",
+    "bakery",
+    "sushi",
+    "pizza",
+    "domino",
+    "burger",
+    "subway",
+    "secret recipe",
+    "oldtown",
+    "texas chicken",
+    "marrybrown",
+    "sushi king",
+    "pak li",
+    "food",
+    "餐",
+    "饭",
+    "飯",
+    "面",
+    "麵"
+   ]
+  },
+  {
+   "id": "drinks",
+   "name": "飲料",
+   "emoji": "🧋",
+   "kind": "expense",
+   "keywords": [
+    "zus coffee",
+    "zus",
+    "starbucks",
+    "tealive",
+    "chagee",
+    "mixue",
+    "kopi",
+    "coffee",
+    "cafe",
+    "café",
+    "bubble tea",
+    "boost juice",
+    "chatime",
+    "gong cha",
+    "tiger sugar",
+    "llaollao",
+    "luckin",
+    "kenangan",
+    "inside scoop",
+    "coolblog",
+    "茶",
+    "咖啡",
+    "奶茶"
+   ]
+  },
+  {
+   "id": "grocery",
+   "name": "日用雜貨",
+   "emoji": "🛒",
+   "kind": "expense",
+   "keywords": [
+    "99 speedmart",
+    "speedmart",
+    "mydin",
+    "lotus",
+    "lotus's",
+    "giant",
+    "jaya grocer",
+    "village grocer",
+    "7-eleven",
+    "7 eleven",
+    "7eleven",
+    "familymart",
+    "family mart",
+    "kk mart",
+    "kk super mart",
+    "econsave",
+    "aeon big",
+    "aeon",
+    "nsk",
+    "hero market",
+    "pasar",
+    "超市"
+   ]
+  },
+  {
+   "id": "transport",
+   "name": "交通",
+   "emoji": "🚗",
+   "kind": "expense",
+   "keywords": [
+    "grab",
+    "grabcar",
+    "petronas",
+    "shell",
+    "petron",
+    "caltex",
+    "bhpetrol",
+    "bhp",
+    "toll",
+    "plus",
+    "rapidkl",
+    "mrt",
+    "lrt",
+    "ktm",
+    "ets",
+    "parking",
+    "smart tag",
+    "bolt",
+    "maxim",
+    "airasia ride",
+    "indrive",
+    "汽油",
+    "油站",
+    "停车",
+    "停車"
+   ]
+  },
+  {
+   "id": "shopping",
+   "name": "購物",
+   "emoji": "🛍️",
+   "kind": "expense",
+   "keywords": [
+    "shopee",
+    "lazada",
+    "tiktok shop",
+    "uniqlo",
+    "mr diy",
+    "mr. diy",
+    "watsons",
+    "guardian",
+    "ikea",
+    "zara",
+    "h&m",
+    "daiso",
+    "ecoshop",
+    "popular",
+    "sephora",
+    "taobao",
+    "apple store",
+    "senheng",
+    "harvey norman"
+   ]
+  },
+  {
+   "id": "bills",
+   "name": "帳單",
+   "emoji": "💡",
+   "kind": "expense",
+   "keywords": [
+    "tnb",
+    "tenaga",
+    "unifi",
+    "maxis",
+    "celcom",
+    "digi",
+    "celcomdigi",
+    "u mobile",
+    "umobile",
+    "yes 5g",
+    "astro",
+    "air selangor",
+    "indah water",
+    "netflix",
+    "spotify",
+    "youtube premium",
+    "icloud",
+    "apple.com",
+    "google one",
+    "disney",
+    "bill",
+    "bil ",
+    "postpaid",
+    "prepaid",
+    "reload pin",
+    "电费",
+    "電費",
+    "水费",
+    "水費"
+   ]
+  },
+  {
+   "id": "fun",
+   "name": "娛樂",
+   "emoji": "🎮",
+   "kind": "expense",
+   "keywords": [
+    "gsc",
+    "tgv",
+    "mbo",
+    "cinema",
+    "steam",
+    "playstation",
+    "nintendo",
+    "karaoke",
+    "red box",
+    "genting",
+    "bowling",
+    "game"
+   ]
+  },
+  {
+   "id": "health",
+   "name": "醫療",
+   "emoji": "💊",
+   "kind": "expense",
+   "keywords": [
+    "clinic",
+    "klinik",
+    "pharmacy",
+    "farmasi",
+    "hospital",
+    "caring",
+    "alpro",
+    "big pharmacy",
+    "dental",
+    "医院",
+    "醫院",
+    "药",
+    "藥"
+   ]
+  },
+  {
+   "id": "installment",
+   "name": "分期還款",
+   "emoji": "📆",
+   "kind": "expense",
+   "keywords": []
+  },
+  {
+   "id": "people",
+   "name": "轉給別人",
+   "emoji": "👤",
+   "kind": "expense",
+   "keywords": []
+  },
+  {
+   "id": "other",
+   "name": "其他",
+   "emoji": "📦",
+   "kind": "expense",
+   "keywords": []
+  },
+  {
+   "id": "salary",
+   "name": "薪水",
+   "emoji": "💼",
+   "kind": "income",
+   "keywords": []
+  },
+  {
+   "id": "received",
+   "name": "收款",
+   "emoji": "💰",
+   "kind": "income",
+   "keywords": []
+  },
+  {
+   "id": "refund",
+   "name": "退款",
+   "emoji": "↩️",
+   "kind": "income",
+   "keywords": []
+  },
+  {
+   "id": "other_in",
+   "name": "其他收入",
+   "emoji": "✨",
+   "kind": "income",
+   "keywords": []
+  },
+  {
+   "id": "c_pet",
+   "name": "寵物",
+   "emoji": "🐶",
+   "kind": "expense",
+   "keywords": [
+    "pet"
+   ]
+  }
+ ],
+ "txs": [
+  {
+   "id": "t1",
+   "type": "expense",
+   "amount": 1250,
+   "walletId": "tng",
+   "toWalletId": null,
+   "categoryId": "drinks",
+   "debtId": null,
+   "merchant": "ZUS Coffee",
+   "note": "",
+   "date": "2026-12-20T09:15",
+   "source": "scan"
+  },
+  {
+   "id": "t2",
+   "type": "income",
+   "amount": 450000,
+   "walletId": "bank",
+   "toWalletId": null,
+   "categoryId": "salary",
+   "debtId": null,
+   "merchant": "",
+   "note": "十二月薪水",
+   "date": "2026-12-01T10:00",
+   "source": "manual"
+  },
+  {
+   "id": "t3",
+   "type": "transfer",
+   "amount": 5000,
+   "walletId": "bank",
+   "toWalletId": "tng",
+   "categoryId": null,
+   "debtId": null,
+   "merchant": "",
+   "note": "reload",
+   "date": "2026-12-02T08:00",
+   "source": "manual"
+  },
+  {
+   "id": "t4",
+   "type": "repay",
+   "amount": 45000,
+   "walletId": "bank",
+   "toWalletId": null,
+   "categoryId": "installment",
+   "debtId": "d1",
+   "merchant": "",
+   "note": "",
+   "date": "2026-12-05T12:00",
+   "source": "manual"
+  },
+  {
+   "id": "t5",
+   "type": "adjust",
+   "amount": -320,
+   "walletId": "cash",
+   "toWalletId": null,
+   "categoryId": null,
+   "debtId": null,
+   "merchant": "",
+   "note": "校正",
+   "date": "2026-12-06T21:00",
+   "source": "manual"
+  },
+  {
+   "id": "t6",
+   "type": "expense",
+   "amount": 129900,
+   "walletId": null,
+   "toWalletId": null,
+   "categoryId": "shopping",
+   "debtId": "d2",
+   "merchant": "Shopee",
+   "note": "沙發",
+   "date": "2026-11-11T00:05",
+   "source": "manual"
+  },
+  {
+   "id": "t7",
+   "type": "expense",
+   "amount": 2990,
+   "walletId": "w_maybank2",
+   "toWalletId": null,
+   "categoryId": "c_pet",
+   "debtId": null,
+   "merchant": "Pet Lovers",
+   "note": "",
+   "date": "2026-10-03T15:30",
+   "source": "scan",
+   "inboxId": "abc123"
+  }
+ ],
+ "debts": [
+  {
+   "id": "d1",
+   "name": "iPhone 17",
+   "lender": "信用卡",
+   "total": 540000,
+   "periods": 12,
+   "perPeriod": 45000,
+   "firstDue": "2026-08-05",
+   "paidBefore": 135000,
+   "countAs": "repayment",
+   "categoryId": "installment",
+   "note": "0% 分期",
+   "createdAt": "2026-08-01T10:00"
+  },
+  {
+   "id": "d2",
+   "name": "沙發",
+   "lender": "SPayLater",
+   "total": 129900,
+   "periods": 3,
+   "perPeriod": 43300,
+   "firstDue": "2026-12-11",
+   "paidBefore": 0,
+   "countAs": "purchase",
+   "categoryId": "shopping",
+   "note": "",
+   "createdAt": "2026-11-11T00:05"
+  },
+  {
+   "id": "d3",
+   "name": "借朋友",
+   "lender": "阿明",
+   "total": 20000,
+   "periods": 0,
+   "perPeriod": 20000,
+   "firstDue": "2027-01-15",
+   "paidBefore": 0,
+   "countAs": "repayment",
+   "categoryId": "people",
+   "note": "",
+   "createdAt": "2026-12-10T19:00"
+  }
+ ],
+ "merchantMap": {
+  "zus coffee": "drinks",
+  "pet lovers": "c_pet"
+ },
+ "settings": {
+  "token": "",
+  "apiBase": "",
+  "autoAccept": false,
+  "lastBackup": "2026-12-15T22:00"
+ }
+}

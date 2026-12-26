@@ -1,6 +1,7 @@
 import * as S from "./store.js";
 import { parseReceipt, formatCents, toCents, merchantIcon } from "./parser.js";
 import { donut, barsV, dailyBars, installTooltips, SERIES, OTHER } from "./charts.js";
+import * as B from "./backup.js";
 
 let state = S.load();
 const ui = { tab: "home", sub: null, statsMonth: S.monthKey(), inbox: [], showArchived: false, showTable: false, q: "" };
@@ -31,8 +32,21 @@ const ICON = {
 };
 const TYPE_LABEL = { expense: "支出", income: "收入", transfer: "轉帳", repay: "還款", adjust: "校正" };
 
-function persist() { S.save(state); }
-function commit(msg, undo) { persist(); render(); if (msg) toast(msg, undo); }
+function persist() {
+  try { S.save(state); return true; } catch (err) {
+    toast(S.readOnly ? "現在只能看不能改：請連網、完全關掉 Duit 再打開來更新" : "儲存失敗：" + (err.message || err) + "，請先匯出備份");
+    return false;
+  }
+}
+// Copy of what is saved right now, taken before a step that replaces it.
+async function snapshotNow(reason) {
+  const raw = localStorage.getItem(S.STORAGE_KEY);
+  if (!raw) return true;
+  try { await B.addSnapshot(raw, reason); return true; } catch (err) {
+    return confirm("沒辦法先自動備份（" + (err.message || err) + "）。仍要繼續嗎？");
+  }
+}
+function commit(msg, undo) { const ok = persist(); render(); if (ok && msg) toast(msg, undo); }
 
 // ---------- formatting ----------
 
@@ -119,7 +133,7 @@ function render() {
   try { renderInner(); } catch (err) {
     console.error(err);
     $("#view").innerHTML = `<div class="card"><h2>顯示出錯</h2><p class="small muted">${esc(err.message)}</p>
-      <div class="btn-row"><button class="btn" data-act="s-export">匯出資料</button><button class="btn danger" data-act="s-reset">清除重來</button></div></div>`;
+      <div class="btn-row"><button class="btn" data-act="s-export">匯出資料</button><button class="btn" data-act="settings">設定 / 還原備份</button></div></div>`;
   }
 }
 
@@ -167,6 +181,7 @@ function viewHome() {
   const wallets = state.wallets.filter((w) => !w.archived);
   return `
   <div class="topbar"><h1>Duit</h1><div class="row" style="gap:8px"><button class="icon-btn" data-act="paste-scan" aria-label="貼上截圖記帳">${ICON.scan}</button><button class="icon-btn" data-act="settings" aria-label="設定">${ICON.gear}</button></div></div>
+  ${S.readOnly ? `<div class="notice warn"><span class="grow">這份資料是較新版本的 Duit 存的，現在只能看。請連上網路，把 Duit 完全關掉再打開，就會更新。</span></div>` : ""}
   ${ui.inbox.length ? `<button class="notice" data-act="review-inbox"><b>${ui.inbox.length}</b><span class="grow">筆雙擊截圖待確認</span>${ICON.chev}</button>` : ""}
   ${isIOS && !standalone ? `<div class="notice warn"><span class="grow">按 Safari「分享」→「加入主畫面」，資料才不會被系統清掉</span></div>` : ""}
   ${fresh ? `<button class="notice" data-act="tab" data-tab="wallets"><span class="grow">先填每個錢包現在有多少錢</span>${ICON.chev}</button>` : ""}
@@ -197,7 +212,7 @@ function viewHome() {
   <div class="list-card">${wallets.map(walletRow).join("")}<button class="item add-row" data-act="new-wallet">${ICON.plus}<span>新增錢包</span></button></div>
   <div class="section-title"><span>最近紀錄</span><button class="link" data-act="all-txs">全部</button></div>
   <div class="list-card">${txList(state.txs, { limit: 12 })}</div>
-  ${state.txs.length > 20 && noBackupDays > 30 ? `<button class="notice warn" data-act="settings"><span class="grow">資料只存在這部手機，記得到設定匯出備份</span>${ICON.chev}</button>` : ""}
+  ${state.txs.length >= 10 && noBackupDays > 14 ? `<button class="notice warn" data-act="settings"><span class="grow">${noBackupDays > 900 ? "還沒備份過" : noBackupDays + " 天沒備份了"}，點這裡備份到 iCloud 檔案</span>${ICON.chev}</button>` : ""}
   `;
 }
 
@@ -809,10 +824,14 @@ function openSettings() {
       <div class="btn-row" style="margin-top:8px"><button class="btn small" data-act="s-addcat" data-kind="expense">＋ 支出分類</button><button class="btn small" data-act="s-addcat" data-kind="income">＋ 收入分類</button></div>
     </div>
     <div class="card">
-      <h2>資料</h2>
-      <p class="small muted" style="margin-top:0">資料只存在這部手機。${st.lastBackup ? `上次備份：${esc(st.lastBackup.slice(0, 10))}` : "還沒備份過。"}</p>
-      <div class="btn-row" style="margin-top:0"><button class="btn" data-act="s-export">匯出備份</button><label class="btn">匯入備份<input type="file" id="s-import" accept="application/json,.json" hidden></label></div>
-      <button class="btn block danger" style="margin-top:10px" data-act="s-reset">清除全部資料</button>
+      <h2>資料與備份</h2>
+      <p class="small muted" style="margin-top:0">資料存在這部手機。更新 Duit 不會清掉資料，每次更新前也會自動留一份。${st.lastBackup ? `上次備份到檔案：${esc(st.lastBackup.slice(0, 10))}` : "還沒備份到檔案過。"}</p>
+      <div class="btn-row" style="margin-top:0"><button class="btn primary" data-act="s-export">備份到檔案</button><label class="btn">匯入備份<input type="file" id="s-import" accept="application/json,.json" hidden></label></div>
+      <p class="tiny faint" style="margin:8px 2px 0">「備份到檔案」→ 選「儲存到檔案」→ iCloud 雲碟。換手機或刪掉 app 時，只有這份救得回來。</p>
+      <div class="label" style="margin-top:14px">手機上的自動備份</div>
+      <div id="snaps" class="small muted">讀取中…</div>
+      <p class="tiny faint" id="persist-state" style="margin:8px 2px 0"></p>
+      <button class="btn block danger" style="margin-top:12px" data-act="s-reset">清除全部資料</button>
     </div>
     <p class="tiny faint" style="text-align:center">Duit v0.1 · ${state.txs.length} 筆紀錄</p>`);
   $("#s-api").addEventListener("change", (e) => {
@@ -823,18 +842,65 @@ function openSettings() {
   $("#s-token").addEventListener("change", (e) => { state.settings.token = e.target.value.trim(); persist(); syncInbox(); });
   $("#s-auto").addEventListener("change", (e) => { state.settings.autoAccept = e.target.checked; persist(); });
   $("#s-import").addEventListener("change", importBackup);
+  fillSnapshots();
+  navigator.storage?.persisted?.().then((p) => {
+    const el = $("#persist-state");
+    if (el) el.textContent = p ? "系統已允許長期保存資料。" : "記得從主畫面圖示打開 Duit，系統才不會清掉資料。";
+  }).catch(() => {});
 }
 
-function exportBackup() {
-  state.settings.lastBackup = S.nowLocal();
-  persist();
-  const blob = new Blob([JSON.stringify({ ...state, settings: { ...state.settings, token: "" } }, null, 1)], { type: "application/json" });
+async function exportBackup() {
+  const name = `duit-backup-${S.todayStr()}.json`;
+  const json = JSON.stringify({ ...state, settings: { ...state.settings, token: "" } }, null, 1);
+  const file = new File([json], name, { type: "application/json" });
+  const done = () => { state.settings.lastBackup = S.nowLocal(); if (!S.readOnly) persist(); render(); };
+  if (navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file], title: name });
+      done(); toast("已備份");
+    } catch (err) {
+      if (err.name !== "AbortError") toast("分享失敗：" + err.message);
+    }
+    return;
+  }
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = `duit-backup-${S.todayStr()}.json`;
+  a.href = URL.createObjectURL(file);
+  a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-  toast("已匯出");
+  done(); toast("已匯出");
+}
+
+async function fillSnapshots() {
+  const el = $("#snaps");
+  if (!el) return;
+  try {
+    const list = await B.listSnapshots();
+    if (!$("#snaps")) return;
+    $("#snaps").innerHTML = list.length ? `<div class="list-card" style="margin:0">${list.map((x) => `
+      <div class="item">
+        <span class="grow"><div class="t1 num" style="font-size:14px">${esc(x.at.replace("T", " "))}</div><div class="t2">${esc(B.REASON_LABEL[x.reason] || x.reason)} · ${x.count} 筆紀錄</div></span>
+        <button class="btn small" data-act="s-restore" data-id="${esc(x.id)}">還原</button>
+      </div>`).join("")}</div>` : "還沒有，打開 app 後會自動每天留一份。";
+  } catch (err) {
+    $("#snaps").textContent = "自動備份不能用：" + (err.message || err);
+  }
+}
+
+async function restoreSnapshot(id) {
+  const snap = await B.getSnapshot(id).catch(() => null);
+  if (!snap) return toast("找不到這份備份");
+  let data;
+  try { data = JSON.parse(snap.raw); } catch { return toast("這份備份壞掉了"); }
+  if (Number(data.version) > S.SCHEMA) return toast("這份備份是較新版本存的，請先更新 Duit");
+  if (!confirm(`還原到 ${snap.at.replace("T", " ")}（${snap.count} 筆紀錄）？現在的資料會先自動備份一份。`)) return;
+  if (!(await snapshotNow("restore"))) return;
+  const token = state.settings.token;
+  state = S.migrate(data);
+  if (!state.settings.token) state.settings.token = token;
+  S.clearReadOnly();
+  closeSheet(); ui.sub = null; ui.tab = "home";
+  commit("已還原");
 }
 
 async function importBackup(e) {
@@ -843,11 +909,14 @@ async function importBackup(e) {
   try {
     const data = JSON.parse(await file.text());
     if (!data || !Array.isArray(data.txs) || !Array.isArray(data.wallets)) throw new Error("格式不對");
-    if (!confirm(`匯入會取代現在的資料（備份裡有 ${data.txs.length} 筆紀錄）。確定？`)) return;
+    if (Number(data.version) > S.SCHEMA) throw new Error("這份備份是較新版本存的，請先更新 Duit");
+    if (!confirm(`匯入會取代現在的資料（備份裡有 ${data.txs.length} 筆紀錄）。現在的資料會先自動備份一份。確定？`)) return;
+    if (!(await snapshotNow("import"))) return;
     const token = state.settings.token;
     const next = S.migrate(data);
     if (!next.settings.token) next.settings.token = token;
     state = next;
+    S.clearReadOnly();
     closeSheet();
     commit(next.dropped ? `已匯入，略過 ${next.dropped} 筆無效資料` : "已匯入");
   } catch (err) {
@@ -1103,10 +1172,13 @@ const actions = {
     persist(); openSettings(); render();
   },
   "s-export": exportBackup,
-  "s-reset": () => {
-    if (!confirm("清除全部資料？這個動作不能復原，建議先匯出備份。")) return;
+  "s-restore": (d) => restoreSnapshot(d.id),
+  "s-reset": async () => {
+    if (!confirm("清除全部資料？手機上會先自動留一份，可以在「自動備份」還原。")) return;
     if (prompt("輸入「清除」確認") !== "清除") return;
+    if (!(await snapshotNow("reset"))) return;
     state = S.defaultState();
+    S.clearReadOnly();
     closeSheet(); ui.sub = null; ui.tab = "home"; commit("已清除");
   },
 };
@@ -1125,11 +1197,18 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !$("#sheet").hidden) closeSheet();
   if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229 && draft && e.target.matches("#sheet input:not([type=file])")) { e.preventDefault(); saveDraft(); }
 });
-document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") syncInbox(); });
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "visible") return;
+  syncInbox();
+  B.dailySnapshot().catch(() => {});
+});
 installTooltips($("#view"), $("#tooltip"));
 
 render();
-if (S.lastLoadError) toast("上次的資料讀不到，已另外保存一份副本");
+if (S.lastLoadError) toast("上次的資料讀不到，已另外保存一份，可在設定的自動備份還原");
+else if (S.loadEvent === "upgrade") toast("Duit 已更新，更新前的資料已自動備份");
+else if (S.loadEvent === "dropped") toast("有幾筆資料格式不對被略過，原本的資料已自動備份");
+B.runStartupBackup().catch((err) => console.warn("auto backup", err));
 syncInbox();
 if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
 if ("serviceWorker" in navigator && location.protocol.startsWith("http")) navigator.serviceWorker.register("sw.js").catch(() => {});
