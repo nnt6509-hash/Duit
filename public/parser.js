@@ -4,7 +4,7 @@
 // Shared by the web app and the Cloudflare Worker, so keep it dependency-free.
 
 export const DEFAULT_WALLET_KEYWORDS = {
-  tng: ["touch 'n go", "touch n go", "touchngo", "tng ewallet", "tng"],
+  tng: ["touch 'n go", "touch n go", "touchngo", "tng ewallet", "tng", "go+", "goplus"],
   shopeepay: ["shopeepay", "shopee pay"],
   spaylater: ["spaylater", "shopee paylater", "s paylater"],
   grabpay: ["grabpay", "grab pay"],
@@ -64,38 +64,73 @@ export function toCents(s) {
   return parseInt(whole, 10) * 100 + parseInt((frac + "00").slice(0, 2), 10);
 }
 
-export function findAmount(lines) {
+const SUCCESS_RE = /(successful|success|berjaya|completed|成功|已付款|已支付)/i;
+const BARE_AMOUNT = /^([-+−])?\s*(\d{1,3}(?:,\d{3})+\.\d{2}|\d+\.\d{2})$/;
+
+// Undo common iOS text-recognition slips before looking for the amount:
+// "RM" and the number on separate lines, "12. 50", "1, 234.00", "RM I2.5O".
+export function cleanAmountLines(lines) {
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    let line = lines[i];
+    const next = lines[i + 1];
+    if (/^[-+−]?\s*(RM|MYR)\s*[-+−]?$/i.test(line) && next && /^[-+−]?\s*[\dIl|O][\dIl|O.,\s]*$/.test(next) && /\d/.test(next)) {
+      line = line + " " + next;
+      i++;
+    }
+    line = line
+      .replace(/((?:RM|MYR)\s*[-+−]?\s*)([\dIl|O][\dIl|O.,]*)(?![A-Za-z])/gi, (m, pre, num) =>
+        /\d/.test(num) ? pre + num.replace(/[Il|]/g, "1").replace(/O/g, "0") : m)
+      .replace(/(\d) ?([.,]) (\d)/g, "$1$2$3")
+      .replace(/(\d) ([.,])(\d)/g, "$1$2$3");
+    out.push(line);
+  }
+  return out;
+}
+
+export function findAmount(rawLines) {
+  const lines = cleanAmountLines(rawLines);
   const money = /([-+−])?\s*(?:RM|MYR)\s*([-+−])?\s*(\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+,\d{2}(?![\d,])|\d+(?:\.\d{1,2})?)/gi;
   const candidates = [];
+  const score = (line, i, signed, alone) => {
+    const prev = lines[i - 1] || "";
+    let sc = 0;
+    if (AMOUNT_GOOD.test(line)) sc += 5;
+    else if (AMOUNT_GOOD.test(prev)) sc += 3;
+    if (AMOUNT_BAD.test(line)) sc -= 8;
+    else if (AMOUNT_BAD.test(prev) && !AMOUNT_GOOD.test(line)) sc -= 4;
+    if (!AMOUNT_BAD.test(line) && [prev, lines[i - 2] || ""].some((l) => SUCCESS_RE.test(l) && !AMOUNT_BAD.test(l))) sc += 2;
+    if (signed) sc += 2; // "-RM12.50" is the headline on most wallet receipts
+    if (alone) sc += 1;
+    return sc;
+  };
   lines.forEach((line, i) => {
     let m;
     money.lastIndex = 0;
     while ((m = money.exec(line))) {
       const cents = toCents(m[3]);
       if (cents === null || cents === 0) continue;
-      let score = 0;
-      const ctx = line + " " + (lines[i - 1] || "");
-      if (AMOUNT_GOOD.test(line)) score += 5;
-      else if (AMOUNT_GOOD.test(lines[i - 1] || "")) score += 3;
-      if (AMOUNT_BAD.test(line)) score -= 8;
-      else if (AMOUNT_BAD.test(lines[i - 1] || "") && !AMOUNT_GOOD.test(line)) score -= 4;
-      if (m[1] || m[2]) score += 2; // explicit sign: "-RM12.50" is the headline on most wallet receipts
-      if (line.trim().length === m[0].trim().length) score += 1; // amount on its own line
-      candidates.push({ cents, score, index: i, sign: m[1] || m[2] || "", ctx });
+      const sign = m[1] || m[2] || "";
+      const sc = score(line, i, !!sign, line.trim().length === m[0].trim().length) + 3; // +3: has a currency mark
+      candidates.push({ cents, score: sc, index: i, sign });
+    }
+    const bare = line.match(BARE_AMOUNT);
+    if (bare) {
+      const cents = toCents(bare[2]);
+      if (cents) candidates.push({ cents, score: score(line, i, !!bare[1], true), index: i, sign: bare[1] || "" });
     }
   });
-  if (!candidates.length) {
-    // No currency marker: "Total 12.50" / "Amount: 12.50"
-    lines.forEach((line, i) => {
-      if (!AMOUNT_GOOD.test(line) || AMOUNT_BAD.test(line)) return;
-      const m = line.match(/(\d{1,3}(?:,\d{3})+\.\d{2}|\d+\.\d{2})/) || line.match(/[:：]\s*(\d{1,7})\s*$/); // "Total: 45"
-      const cents = m && toCents(m[1]);
-      if (cents) candidates.push({ cents, score: 1, index: i, sign: "" });
-    });
-  }
+  // No currency mark at all: "Total 12.50" / "Amount: 12.50" / "Total: 45"
+  lines.forEach((line, i) => {
+    if (!AMOUNT_GOOD.test(line) || AMOUNT_BAD.test(line) || /RM|MYR/i.test(line) || BARE_AMOUNT.test(line)) return;
+    const m = line.match(/(\d{1,3}(?:,\d{3})+\.\d{2}|\d+\.\d{2})/) || line.match(/[:：]\s*(\d{1,7})\s*$/);
+    const cents = m && toCents(m[1]);
+    if (cents) candidates.push({ cents, score: 4, index: i, sign: "" });
+  });
   if (!candidates.length) return null;
-  candidates.sort((a, b) => b.score - a.score || a.index - b.index);
-  return candidates[0];
+  candidates.sort((x, y) => y.score - x.score || x.index - y.index);
+  const best = candidates[0];
+  return { ...best, score: Math.max(0, best.score - 3) }; // keep old scale: >=3 means confident
 }
 
 function matchKeywords(haystack, keywords) {

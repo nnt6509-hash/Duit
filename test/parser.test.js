@@ -185,3 +185,21 @@ test("integer totals and comma decimals", () => {
   assert.equal(parseReceipt("RM12,50", ctx).amount, 1250);
   assert.equal(toCents("1,2345"), null);
 });
+
+test("TNG screenshots: OCR slips around the amount", () => {
+  const st = defaultState();
+  const amt = (t) => parseReceipt(t, st).amount;
+  // "RM" and the number land on separate lines
+  assert.equal(amt("Payment Successful\nRM\n12.50\nPaid to\nTEALIVE SUNWAY"), 1250);
+  // space inside the number must not drop the cents
+  assert.equal(amt("Payment Successful\nRM12. 50\nPaid to\nZUS COFFEE"), 1250);
+  assert.equal(amt("Payment Successful\nRM 1, 234.00\nPaid to\nHARVEY NORMAN"), 123400);
+  // letters read in place of digits
+  assert.equal(amt("Payment Successful\nRM I2.5O\nPaid to\nZUS COFFEE"), 1250);
+  // no "RM" at all, number right under the headline
+  assert.equal(amt("Payment Successful\n12.50\nPaid to\nZUS COFFEE"), 1250);
+  // wallet balance shown above the payment must not win
+  assert.equal(amt("Touch 'n Go eWallet\nBalance\nRM 89.50\nPayment Successful\nRM\n12.50\nMerchant\nZUS COFFEE"), 1250);
+  assert.equal(amt("Transaction Details\n-RM 12.50\nSuccessful\nMerchant\nZUS COFFEE\nWallet Balance\nRM 89.50"), 1250);
+  assert.equal(amt("Payment Successful\nRM 12.50\nYou've earned 12 points\nGO+ Balance RM 1,050.30"), 1250);
+});
