@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { defaultState, walletBalance, totals, schedule, nextDue, debtRemaining, dueByMonthEnd, monthStats, addMonths, shiftMonth, previewRepay } from "../public/store.js";
+import { defaultState, walletBalance, totals, schedule, nextDue, debtRemaining, dueByMonthEnd, monthStats, addMonths, shiftMonth, previewRepay, setHistoryPayment } from "../public/store.js";
 
 test("addMonths clamps month end", () => {
   assert.equal(addMonths("2026-01-31", 1), "2026-02-28");
@@ -169,4 +169,47 @@ test("old repayments without a choice keep going to the next instalment", () => 
   st.debts = [{ id: "d1", name: "x", lender: "", total: 300000, periods: 6, perPeriod: 50000, firstDue: "2026-12-05", paidBefore: 0, countAs: "repayment", categoryId: "installment", note: "", createdAt: "2026-11-01T10:00" }];
   st.txs = [{ id: "r1", type: "repay", amount: 80000, walletId: "bank", toWalletId: null, categoryId: null, debtId: "d1", merchant: "", note: "", date: "2026-12-01T10:00", source: "manual" }];
   assert.deepEqual(schedule(st, st.debts[0]).map((r) => r.amount - r.paid), [0, 20000, 50000, 50000, 50000, 50000]);
+});
+
+test("changing what was paid for one instalment moves the rest", () => {
+  const st = defaultState();
+  st.debts = [{ id: "d1", name: "iPhone", lender: "", total: 540000, periods: 12, perPeriod: 45000, firstDue: "2026-08-05", paidBefore: 180000, countAs: "repayment", categoryId: "installment", note: "", createdAt: "2026-08-01T10:00" }];
+  const d = st.debts[0];
+  // 4 instalments paid before tracking
+  assert.deepEqual(schedule(st, d).slice(0, 5).map((r) => r.actual), [45000, 45000, 45000, 45000, 0]);
+  // instalment 2 (index 1) was really RM500: the extra RM50 makes instalment 5 smaller
+  setHistoryPayment(st, d, 1, 50000);
+  assert.equal(d.paidBefore, 185000);
+  let sch = schedule(st, d);
+  assert.equal(sch[1].actual, 50000);
+  assert.ok(sch.slice(0, 4).every((r) => r.done));
+  assert.equal(sch[4].amount - sch[4].paid, 40000);
+  assert.equal(nextDue(st, d, "2026-12-01").owing, 40000);
+  assert.equal(debtRemaining(st, d), 540000 - 185000);
+  // same extra spread over every later instalment instead (8 left: 5,000 cents / 8)
+  setHistoryPayment(st, d, 1, 50000, "spread");
+  sch = schedule(st, d);
+  const owing = sch.slice(4).map((r) => r.amount - r.paid);
+  assert.equal(owing.reduce((a, b) => a + b, 0), 540000 - 185000);
+  assert.ok(Math.max(...owing) - Math.min(...owing) <= 1);
+  assert.ok(owing[0] < 45000 && owing[0] >= 44375);
+  // set it back to 0: that instalment becomes unpaid again
+  setHistoryPayment(st, d, 1, 0);
+  assert.equal(d.paidBefore, 135000);
+  assert.equal(nextDue(st, d, "2026-12-01").index, 1); // instalment 2 is unpaid again
+  // history survives save / load
+  setHistoryPayment(st, d, 1, 50000);
+  const back = migrate(JSON.parse(JSON.stringify(st)));
+  assert.deepEqual(back.debts[0].history, d.history);
+  assert.equal(back.debts[0].paidBefore, d.paidBefore);
+});
+
+test("repayments are shown on the instalment they paid", () => {
+  const st = defaultState();
+  st.debts = [{ id: "d1", name: "x", lender: "", total: 135000, periods: 3, perPeriod: 45000, firstDue: "2026-12-05", paidBefore: 0, countAs: "repayment", categoryId: "installment", note: "", createdAt: "2026-11-01T10:00" }];
+  st.txs = [{ id: "r1", type: "repay", amount: 50000, walletId: "bank", toWalletId: null, categoryId: null, debtId: "d1", merchant: "", note: "", date: "2026-12-01T10:00", source: "manual" }];
+  const sch = schedule(st, st.debts[0]);
+  assert.deepEqual(sch[0].txIds, ["r1"]);
+  assert.equal(sch[0].actual, 50000);
+  assert.equal(sch[1].amount - sch[1].paid, 40000);
 });

@@ -354,10 +354,13 @@ function viewDebt(id) {
     <div class="small muted">已還 ${money(s.paid)} / ${money(d.total)} (${s.pct}%)${d.periods ? ` · ${s.paidPeriods}/${d.periods} 期` : ""}</div>
     ${s.rem ? `<div class="btn-row"><button class="btn primary" data-act="repay" data-id="${id}">還款</button></div>` : ""}
   </div>
-  ${sch.length ? `<div class="card"><h2>還款時間表</h2>${sch.map((p) => {
+  ${sch.length ? `<div class="card"><h2>還款時間表</h2><p class="tiny faint" style="margin:-6px 0 4px">點一期可以改那期實際還了多少</p>${sch.map((p) => {
     const status = p.done ? `<span class="badge green">已還</span>` : p.due < today ? `<span class="badge red">逾期</span>` : p.paid ? `<span class="badge amber">已預還 ${money(p.paid)}</span>` : `<span class="badge">未還</span>`;
-    const owe = !p.done && p.paid ? `<span class="right"><div class="num small">${money(p.amount - p.paid)}</div><div class="t3 num" style="text-decoration:line-through">${money(p.amount)}</div></span>` : `<span class="num small">${money(p.amount)}</span>`;
-    return `<div class="item"><span class="grow"><div>第 ${p.index + 1} 期</div><div class="tiny muted">${p.due}</div></span>${owe}${status}</div>`;
+    let owe;
+    if (p.done && p.actual && p.actual !== p.amount) owe = `<span class="right"><div class="num small">${money(p.actual)}</div><div class="t3 num">應還 ${money(p.amount)}</div></span>`;
+    else if (!p.done && p.paid) owe = `<span class="right"><div class="num small">${money(p.amount - p.paid)}</div><div class="t3 num" style="text-decoration:line-through">${money(p.amount)}</div></span>`;
+    else owe = `<span class="num small">${money(p.amount)}</span>`;
+    return `<button class="item" data-act="edit-period" data-id="${esc(id)}" data-i="${p.index}"><span class="grow"><div>第 ${p.index + 1} 期</div><div class="tiny muted">${p.due}</div></span>${owe}${status}<span class="faint">${ICON.chev}</span></button>`;
   }).join("")}</div>` : ""}
   <div class="card"><h2>還款紀錄</h2>${d.paidBefore ? `<div class="item"><span class="ico">✓</span><span class="grow">開始記帳前已還</span><span class="amt num">${money(d.paidBefore)}</span></div>` : ""}${repays.length || d.paidBefore ? txList(repays) : `<div class="empty">還沒有還款紀錄</div>`}</div>
   <p class="tiny faint" style="margin:0 4px 12px">${d.countAs === "purchase" ? "購買時已記為支出，還款不會再算進支出分析。" : "每次還款會算進「支出分析」的「" + esc(C(d.categoryId)?.name || "分期還款") + "」。"}</p>`;
@@ -736,7 +739,7 @@ const LENDERS = ["SPayLater", "Atome", "Grab PayLater", "Boost PayFlex", "信用
 function openDebtSheet(id) {
   const d = id ? D(id) : null;
   ddraft = d
-    ? { ...d, totalRM: rmInput(d.total), perRM: rmInput(d.perPeriod), paidPeriods: d.periods && d.perPeriod ? Math.round((d.paidBefore || 0) / d.perPeriod) : 0, paidBeforeRM: rmInput(d.paidBefore), perTouched: !!d.periods && d.perPeriod !== Math.ceil(d.total / d.periods) }
+    ? { ...d, totalRM: rmInput(d.total), perRM: rmInput(d.perPeriod), paidPeriods: d.periods && d.perPeriod ? Math.round((d.paidBefore || 0) / d.perPeriod) : 0, paidPeriods0: d.periods && d.perPeriod ? Math.round((d.paidBefore || 0) / d.perPeriod) : 0, paidBeforeRM: rmInput(d.paidBefore), perTouched: !!d.periods && d.perPeriod !== Math.ceil(d.total / d.periods) }
     : { name: "", lender: "", totalRM: "", periods: 3, perRM: "", firstDue: S.addMonths(S.todayStr(), 1), paidPeriods: 0, paidBeforeRM: "", countAs: "repayment", categoryId: "installment", purchaseCat: "shopping", perTouched: false };
   renderDebtSheet();
 }
@@ -808,12 +811,16 @@ function saveDebt() {
   if (periods && !d.firstDue) return toast("請選第一期到期日");
   const paidP = Math.min(periods, Math.max(0, parseInt(d.paidPeriods, 10) || 0));
   let paidBefore = 0;
-  if (periods) for (let i = 0; i < paidP; i++) paidBefore += S.periodAmount({ periods, perPeriod, total }, i);
+  // Paid-periods field untouched: keep exactly what was recorded (incl. per-instalment amounts).
+  const keepHistory = d.id && periods && paidP === d.paidPeriods0 && D(d.id).periods === periods;
+  if (keepHistory) paidBefore = Math.min(total, D(d.id).paidBefore || 0);
+  else if (periods) for (let i = 0; i < paidP; i++) paidBefore += S.periodAmount({ periods, perPeriod, total }, i);
   else paidBefore = Math.min(total, parseRM(d.paidBeforeRM) || 0);
   const rec = { name: d.name.trim(), lender: d.lender || "", total, periods, perPeriod, firstDue: d.firstDue || "", paidBefore, categoryId: d.categoryId || "installment" };
   if (d.id) {
     const debt = D(d.id);
     Object.assign(debt, rec);
+    if (!keepHistory) delete debt.history;
     const buy = debt.countAs === "purchase" && state.txs.find((t) => t.type === "expense" && t.debtId === debt.id);
     if (buy) Object.assign(buy, { amount: total, merchant: debt.name });
   } else {
@@ -825,6 +832,85 @@ function saveDebt() {
   }
   closeSheet();
   commit("已儲存");
+}
+
+// ---------- one instalment ----------
+let pdraft = null;
+
+function canEditHistory(sch, i) {
+  // History is what was paid before tracking, so only instalments before the first tracked repayment.
+  const firstTx = sch.findIndex((r) => r.txIds.length);
+  return !sch[i].txIds.length && (firstTx < 0 || i < firstTx);
+}
+
+function openPeriodSheet(debtId, i) {
+  const d = D(debtId);
+  const sch = S.schedule(state, d);
+  const row = sch[i];
+  if (!row) return;
+  const hist = d.history?.find((e) => e.i === i);
+  pdraft = { debtId, i, amount: rmInput(row.fromHistory ? row.actual : 0), extra: hist?.extra === "spread" ? "spread" : "next" };
+  const head = `<h3>第 ${i + 1} 期 · ${row.due}<button data-act="close">取消</button></h3>
+    <p class="small muted" style="margin:-6px 0 12px">應還 ${formatCents(row.amount)}${row.paid && !row.done ? `，已付 ${formatCents(row.paid)}，還差 ${formatCents(row.amount - row.paid)}` : ""}</p>`;
+  if (row.txIds.length) {
+    const txs = row.txIds.map((id) => state.txs.find((t) => t.id === id)).filter(Boolean);
+    openSheet(`${head}
+      <p class="small" style="margin:0 2px 8px">這期是用下面的還款紀錄付的，點紀錄就能改金額或多還的算法。</p>
+      <div class="list-card">${txs.map(txRow).join("")}</div>
+      ${!row.done ? `<button class="btn block primary" data-act="repay" data-id="${esc(debtId)}">還這期剩下的</button>` : ""}`);
+    return;
+  }
+  if (!canEditHistory(sch, i)) {
+    openSheet(`${head}<p class="small" style="margin:0 2px 12px">${row.paid ? "這期還沒付清，多還的部分已經先抵了一些。" : "這期還沒付。"}</p><button class="btn block primary" data-act="repay" data-id="${esc(debtId)}">還款</button>`);
+    return;
+  }
+  openSheet(`${head}
+    <div class="label">這期實際還了多少</div>
+    <div class="amount-input"><span>RM</span><input id="p-amount" inputmode="decimal" placeholder="0.00" value="${esc(pdraft.amount)}" autocomplete="off"></div>
+    <div id="period-preview" class="repay-preview"></div>
+    <p class="tiny faint" style="margin:0 4px 12px">這是開始用 Duit 之前的還款，只改欠款，不會動到錢包餘額。之後的還款請用「還款」記錄。</p>
+    <div class="btn-row">
+      ${row.fromHistory ? `<button class="btn danger" data-act="p-clear">這期沒還</button>` : ""}
+      <button class="btn primary" data-act="p-save" style="flex:2">儲存</button>
+    </div>`);
+  $("#p-amount").addEventListener("input", updatePeriodPreview);
+  updatePeriodPreview();
+}
+
+// Preview on a copy of the debt, so nothing changes until Save.
+function periodResult(cents) {
+  const d = D(pdraft.debtId);
+  const copy = JSON.parse(JSON.stringify(d));
+  S.setHistoryPayment(state, copy, pdraft.i, cents, pdraft.extra);
+  const st = { ...state, debts: state.debts.map((x) => (x.id === d.id ? copy : x)) };
+  return { before: S.nextDue(state, d), after: S.nextDue(st, copy), remaining: S.debtRemaining(st, copy), row: S.schedule(state, d)[pdraft.i], laterOpen: S.schedule(st, copy).filter((r) => r.index > pdraft.i && !r.done).length };
+}
+
+function updatePeriodPreview() {
+  const el = $("#period-preview");
+  if (!el || !pdraft) return;
+  pdraft.amount = $("#p-amount").value;
+  const cents = toCents(pdraft.amount.replace(/[^\d.,]/g, "")) || 0;
+  const r = periodResult(cents);
+  const f = formatCents;
+  const extra = cents - r.row.amount;
+  const choice = extra > 0 && r.laterOpen > 1 ? `<div class="label" style="margin:0 0 6px">多還的 ${f(extra)} 要怎麼算？</div>
+    <div class="seg" style="margin-bottom:8px"><button class="${pdraft.extra === "next" ? "on" : ""}" data-act="p-extra" data-v="next">先抵下一期</button><button class="${pdraft.extra === "spread" ? "on" : ""}" data-act="p-extra" data-v="spread">平均分到之後每期</button></div>` : "";
+  let line;
+  if (!r.after) line = "改完這筆就全部還清了。";
+  else {
+    const changed = !r.before || r.before.index !== r.after.index || r.before.owing !== r.after.owing;
+    line = `下一期 ${shortDate(r.after.due)} 要還 <b class="num">${f(r.after.owing)}</b>${changed && r.before ? ` <span class="faint">（現在是 ${shortDate(r.before.due)} ${f(r.before.owing)}）</span>` : ""}，還剩 ${f(r.remaining)}。`;
+  }
+  const lead = !cents ? "這期算作沒還。" : extra > 0 ? `比應還多 <b class="num">${f(extra)}</b>。` : extra < 0 ? `比應還少 ${f(-extra)}，這期會算還沒還清。` : "";
+  el.innerHTML = choice + lead + line;
+}
+
+function savePeriod(cents) {
+  const d = D(pdraft.debtId);
+  S.setHistoryPayment(state, d, pdraft.i, cents, pdraft.extra);
+  closeSheet();
+  commit(cents ? `第 ${pdraft.i + 1} 期已改成 ${formatCents(cents)}` : `第 ${pdraft.i + 1} 期已改成沒還`);
 }
 
 function openAdjustSheet(id, txId) {
@@ -1132,6 +1218,19 @@ const actions = {
     renderTxSheet();
   },
   "d-set": ({ k, v }) => { readDraftInputs(); if (k === "walletId") draft.walletGuessed = false; draft[k] = draft[k] === v && k === "categoryId" ? null : v; renderTxSheet(); },
+  "edit-period": ({ id, i }) => openPeriodSheet(id, +i),
+  "p-extra": ({ v }) => { pdraft.extra = v === "spread" ? "spread" : "next"; updatePeriodPreview(); },
+  "p-save": () => {
+    const raw = ($("#p-amount")?.value || "").trim();
+    const cents = raw ? toCents(raw.replace(/[^\d.,]/g, "")) : 0;
+    if (cents === null) return toast("金額格式不對");
+    const d = D(pdraft.debtId);
+    const others = (d.history ? d.history.filter((e) => e.i !== pdraft.i).reduce((a, e) => a + e.amount, 0) : d.paidBefore - (S.schedule(state, d)[pdraft.i]?.actual || 0));
+    const txPaid = S.debtPaid(state, d) - (d.paidBefore || 0);
+    if (others + cents + txPaid > d.total) return toast(`超過總額了，最多 ${formatCents(Math.max(0, d.total - others - txPaid))}`);
+    savePeriod(cents);
+  },
+  "p-clear": () => savePeriod(0),
   "d-extra": ({ v }) => {
     draft.extra = v === "spread" ? "spread" : "next";
     updateRepayPreview();
