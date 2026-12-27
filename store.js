@@ -208,7 +208,7 @@ export function migrate(s) {
     txs: txs.list,
     debts: debts.list,
     merchantMap,
-    settings: { token: str(st.token, 100), apiBase: /^https:\/\/[^\s<>"']+$/.test(st.apiBase || "") ? str(st.apiBase, 200) : "", autoAccept: !!st.autoAccept, lastBackup: str(st.lastBackup, 20) },
+    settings: { token: str(st.token, 100), apiBase: /^https:\/\/[^\s<>"']+$/.test(st.apiBase || "") ? str(st.apiBase, 200) : "", autoAccept: !!st.autoAccept, lastBackup: str(st.lastBackup, 20), hideAmounts: !!st.hideAmounts },
   };
   Object.defineProperty(state, "dropped", { value: wallets.dropped + categories.dropped + txs.dropped + debts.dropped, enumerable: false });
   return state;
@@ -294,6 +294,29 @@ export function nextDue(state, d, today = todayStr()) {
   const p = sch.find((x) => !x.done);
   if (!p) return null;
   return { ...p, owing: p.amount - p.paid, overdue: p.due < today };
+}
+
+/**
+ * What the debt looks like if `amount` (cents) is repaid now. Extra money carries forward:
+ * it fills the next periods, so the next instalment gets smaller or is skipped.
+ * excludeTxId: the repayment being edited (its old amount is replaced, not added).
+ */
+export function previewRepay(state, d, amount, excludeTxId = null, today = todayStr()) {
+  const base = { ...state, txs: state.txs.filter((t) => t.id !== excludeTxId) };
+  const before = nextDue(base, d, today);
+  const remainingBefore = debtRemaining(base, d);
+  const after = { ...base, txs: base.txs.concat([{ id: "__preview", type: "repay", debtId: d.id, amount: Math.max(0, amount || 0), date: `${today}T00:00` }]) };
+  const next = nextDue(after, d, today);
+  const owingNow = before ? before.owing : remainingBefore;
+  return {
+    owingNow,                                     // what this period needs
+    remainingBefore,
+    remainingAfter: debtRemaining(after, d),
+    extra: Math.max(0, (amount || 0) - owingNow), // paid beyond this period
+    over: Math.max(0, (amount || 0) - remainingBefore), // more than the whole debt
+    beforeIndex: before ? before.index : null,
+    next: next ? { index: next.index, due: next.due, owing: next.owing, full: next.amount } : null,
+  };
 }
 
 // What must be paid by the end of month `key` (includes anything overdue).

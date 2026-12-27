@@ -1,5 +1,5 @@
 // Network-first for app files so updates show up right away; cache is the offline fallback.
-const CACHE = "duit-v4";
+const CACHE = "duit-v5";
 const FILES = ["./", "index.html", "styles.css", "app.js", "store.js", "parser.js", "charts.js", "backup.js", "manifest.webmanifest", "icon.svg", "icon-180.png", "icon-512.png"];
 
 self.addEventListener("install", (e) => {

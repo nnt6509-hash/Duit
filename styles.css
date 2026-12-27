@@ -212,3 +212,9 @@ table.data td:last-child, table.data th:last-child { text-align: right; }
 .steps li { counter-increment: s; position: relative; padding: 0 0 12px 32px; font-size: 14px; }
 .steps li::before { content: counter(s); position: absolute; left: 0; top: 0; width: 22px; height: 22px; border-radius: 7px; background: var(--card-2); color: var(--text-2); display: grid; place-items: center; font-size: 12px; font-weight: 700; }
 code, .code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; background: var(--card-2); padding: 2px 6px; border-radius: 6px; word-break: break-all; }
+.repay-preview { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; margin: -4px 0 12px; font-size: 13.5px; line-height: 1.55; }
+.repay-preview:empty { display: none; }
+/* hidden amounts: no red/green either, colour would still tell owing from having */
+.hide-amounts .view :is(.amt, .big, .hero-num, .v, .num.neg, .num.out, .num.in) { color: var(--text); }
+.hide-amounts .view .day-head .out { color: var(--text-2); }
+.hide-amounts .view .pill-in { background: none; color: var(--text-2); }
