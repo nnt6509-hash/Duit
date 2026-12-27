@@ -136,3 +136,37 @@ test("repaying more this month makes the next instalment smaller", () => {
   // editing that repayment replaces its amount instead of adding to it
   assert.equal(previewRepay(st, d, 50000, "r1", "2026-12-02").next.owing, 50000);
 });
+
+test("spreading extra repayment lowers every later instalment", () => {
+  const st = defaultState();
+  st.debts = [{ id: "d1", name: "iPhone", lender: "", total: 300000, periods: 6, perPeriod: 50000, firstDue: "2026-12-05", paidBefore: 0, countAs: "repayment", categoryId: "installment", note: "", createdAt: "2026-11-01T10:00" }];
+  const d = st.debts[0];
+  // 80,000 now: 50,000 for December, 30,000 shared by the 5 later months = 6,000 less each
+  const p = previewRepay(st, d, 80000, null, "2026-12-01", "spread");
+  assert.equal(p.extra, 30000);
+  assert.equal(p.laterOpen, 5);
+  assert.equal(p.next.due, "2027-01-05");
+  assert.equal(p.next.owing, 44000);
+  // saved for real, every later month owes 44,000 and the total still adds up
+  st.txs.push({ id: "r1", type: "repay", amount: 80000, walletId: "bank", toWalletId: null, categoryId: null, debtId: "d1", merchant: "", note: "", date: "2026-12-01T10:00", source: "manual", extra: "spread" });
+  const sch = schedule(st, d);
+  assert.deepEqual(sch.map((r) => r.amount - r.paid), [0, 44000, 44000, 44000, 44000, 44000]);
+  assert.equal(debtRemaining(st, d), 220000);
+  // odd cents: 10,001 over 5 months never loses a cent
+  st.txs[0].amount = 60001;
+  const owing = schedule(st, d).map((r) => r.amount - r.paid);
+  assert.equal(owing.reduce((a, b) => a + b, 0), 300000 - 60001);
+  assert.ok(Math.max(...owing.slice(1)) - Math.min(...owing.slice(1)) <= 1);
+  // a later "next" repayment still fills in order on top of the spread
+  st.txs[0].amount = 80000;
+  st.txs.push({ id: "r2", type: "repay", amount: 44000, walletId: "bank", toWalletId: null, categoryId: null, debtId: "d1", merchant: "", note: "", date: "2027-01-04T10:00", source: "manual" });
+  assert.equal(nextDue(st, d, "2027-01-04").due, "2027-02-05");
+  assert.equal(nextDue(st, d, "2027-01-04").owing, 44000);
+});
+
+test("old repayments without a choice keep going to the next instalment", () => {
+  const st = defaultState();
+  st.debts = [{ id: "d1", name: "x", lender: "", total: 300000, periods: 6, perPeriod: 50000, firstDue: "2026-12-05", paidBefore: 0, countAs: "repayment", categoryId: "installment", note: "", createdAt: "2026-11-01T10:00" }];
+  st.txs = [{ id: "r1", type: "repay", amount: 80000, walletId: "bank", toWalletId: null, categoryId: null, debtId: "d1", merchant: "", note: "", date: "2026-12-01T10:00", source: "manual" }];
+  assert.deepEqual(schedule(st, st.debts[0]).map((r) => r.amount - r.paid), [0, 20000, 50000, 50000, 50000, 50000]);
+});

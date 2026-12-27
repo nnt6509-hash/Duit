@@ -161,6 +161,8 @@ function cleanTx(t) {
     date: t.date, source: t.source === "scan" ? "scan" : "manual",
   };
   if (isId(t.inboxId)) out.inboxId = t.inboxId;
+  // Repayment beyond the current instalment: "spread" lowers every later instalment; absent = goes to the next one.
+  if (t.type === "repay" && t.extra === "spread") out.extra = "spread";
   if (t.type === "transfer" && (!out.walletId || !out.toWalletId)) return null;
   if (t.type === "repay" && !out.debtId) return null;
   return out;
@@ -271,19 +273,52 @@ export function periodAmount(d, i) {
   return d.perPeriod;
 }
 
+// Fill instalments in order with `a` cents; returns what is left over.
+function fillInOrder(rows, a) {
+  for (const r of rows) {
+    if (a <= 0) break;
+    const take = Math.min(r.amount - r.paid, a);
+    r.paid += take; a -= take;
+  }
+  return a;
+}
+
+// Share `a` cents evenly over the open instalments; odd cents go to the last ones.
+function spreadEvenly(rows, a) {
+  for (;;) {
+    const open = rows.filter((r) => r.paid < r.amount);
+    if (a <= 0 || !open.length) return a;
+    const share = Math.floor(a / open.length);
+    if (!share) {
+      for (let k = open.length - 1; k >= 0 && a > 0; k--) { open[k].paid += 1; a--; }
+      return a;
+    }
+    for (const r of open) { const take = Math.min(share, r.amount - r.paid); r.paid += take; a -= take; }
+  }
+}
+
 export function schedule(state, d) {
   if (!d.firstDue) return [];
   // No periods but a due date = one lump-sum payment.
   const n = d.periods || 1;
-  let paid = debtPaid(state, d);
-  const out = [];
-  for (let i = 0; i < n; i++) {
-    const amt = periodAmount(d, i);
-    const covered = Math.min(amt, Math.max(0, paid));
-    paid -= amt;
-    out.push({ index: i, due: addMonths(d.firstDue, i), amount: amt, paid: covered, done: covered >= amt });
+  const rows = [];
+  for (let i = 0; i < n; i++) rows.push({ index: i, due: addMonths(d.firstDue, i), amount: periodAmount(d, i), paid: 0 });
+  fillInOrder(rows, d.paidBefore || 0);
+  const repays = state.txs.filter((t) => t.type === "repay" && t.debtId === d.id)
+    .sort((x, y) => x.date.localeCompare(y.date) || String(x.id).localeCompare(String(y.id)));
+  for (const t of repays) {
+    let a = t.amount;
+    if (t.extra === "spread") {
+      // The current instalment first, then the rest lowers every later one evenly.
+      const cur = rows.findIndex((r) => r.paid < r.amount);
+      if (cur >= 0) {
+        a = fillInOrder([rows[cur]], a);
+        a = spreadEvenly(rows.slice(cur + 1), a);
+      }
+    }
+    fillInOrder(rows, a);
   }
-  return out;
+  return rows.map((r) => ({ ...r, done: r.paid >= r.amount }));
 }
 
 // Next unpaid period, or null if done / no schedule.
@@ -301,11 +336,11 @@ export function nextDue(state, d, today = todayStr()) {
  * it fills the next periods, so the next instalment gets smaller or is skipped.
  * excludeTxId: the repayment being edited (its old amount is replaced, not added).
  */
-export function previewRepay(state, d, amount, excludeTxId = null, today = todayStr()) {
+export function previewRepay(state, d, amount, excludeTxId = null, today = todayStr(), extra = "next") {
   const base = { ...state, txs: state.txs.filter((t) => t.id !== excludeTxId) };
   const before = nextDue(base, d, today);
   const remainingBefore = debtRemaining(base, d);
-  const after = { ...base, txs: base.txs.concat([{ id: "__preview", type: "repay", debtId: d.id, amount: Math.max(0, amount || 0), date: `${today}T00:00` }]) };
+  const after = { ...base, txs: base.txs.concat([{ id: "\uffff", type: "repay", debtId: d.id, amount: Math.max(0, amount || 0), date: "9999-12-31T23:59", extra }]) };
   const next = nextDue(after, d, today);
   const owingNow = before ? before.owing : remainingBefore;
   return {
@@ -315,7 +350,9 @@ export function previewRepay(state, d, amount, excludeTxId = null, today = today
     extra: Math.max(0, (amount || 0) - owingNow), // paid beyond this period
     over: Math.max(0, (amount || 0) - remainingBefore), // more than the whole debt
     beforeIndex: before ? before.index : null,
-    next: next ? { index: next.index, due: next.due, owing: next.owing, full: next.amount } : null,
+    // owingBefore: what that instalment needed before this payment (may already be lowered by earlier ones)
+    next: next ? { index: next.index, due: next.due, owing: next.owing, full: next.amount, owingBefore: (() => { const r = schedule(base, d)[next.index]; return r ? r.amount - r.paid : next.amount; })() } : null,
+    laterOpen: before ? schedule(base, d).filter((r) => r.index > before.index && !r.done).length : 0, // instalments a spread is shared over
   };
 }
 
