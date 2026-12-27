@@ -167,11 +167,26 @@ function cleanTx(t) {
   if (t.type === "repay" && !out.debtId) return null;
   return out;
 }
+// What was paid for each instalment before tracking started: [{i, amount, extra?}].
+function cleanHistory(h, periods) {
+  if (!Array.isArray(h)) return null;
+  const n = periods || 1;
+  const seen = new Set();
+  const out = [];
+  for (const e of h.slice(0, 120)) {
+    if (!e || !int(e.i) || e.i < 0 || e.i >= n || seen.has(e.i) || !int(e.amount) || e.amount <= 0) continue;
+    seen.add(e.i);
+    out.push(e.extra === "spread" ? { i: e.i, amount: e.amount, extra: "spread" } : { i: e.i, amount: e.amount });
+  }
+  return out.length ? out.sort((a, b) => a.i - b.i) : null;
+}
+
 function cleanDebt(d) {
   if (!d || !isId(d.id) || !str(d.name, 60).trim() || !int(d.total) || d.total <= 0) return null;
   const periods = int(d.periods) && d.periods >= 0 && d.periods <= 120 ? d.periods : 0;
   const perPeriod = int(d.perPeriod) && d.perPeriod > 0 ? d.perPeriod : periods ? Math.ceil(d.total / periods) : d.total;
-  return {
+  const history = cleanHistory(d.history, periods);
+  const out = {
     id: d.id, name: str(d.name, 60).trim(), lender: str(d.lender, 40), total: d.total, periods,
     perPeriod: periods && perPeriod * (periods - 1) >= d.total ? Math.ceil(d.total / periods) : perPeriod,
     firstDue: typeof d.firstDue === "string" && DAY_RE.test(d.firstDue) ? d.firstDue : "",
@@ -179,6 +194,11 @@ function cleanDebt(d) {
     countAs: d.countAs === "purchase" ? "purchase" : "repayment",
     categoryId: optId(d.categoryId) || "installment", note: str(d.note, 200), createdAt: str(d.createdAt, 20),
   };
+  if (history) {
+    out.history = history;
+    out.paidBefore = Math.min(d.total, history.reduce((a, e) => a + e.amount, 0)); // keep the total in step
+  }
+  return out;
 }
 const cleanList = (a, fn) => {
   if (!Array.isArray(a)) return { list: [], dropped: 0 };
@@ -297,28 +317,61 @@ function spreadEvenly(rows, a) {
   }
 }
 
+// A payment made for instalment i: fill i, then the extra goes to the next ones in order,
+// or ("spread") lowers every later one evenly. Anything left fills whatever is still open.
+function payInstalment(rows, i, a, extra, spreadFrom = i + 1) {
+  rows[i].actual += a;
+  a = fillInOrder([rows[i]], a);
+  if (a > 0 && extra === "spread") a = spreadEvenly(rows.slice(Math.max(i + 1, spreadFrom)), a);
+  a = fillInOrder(rows.slice(i + 1), a);
+  return fillInOrder(rows, a);
+}
+
+/** Rows: amount due, paid (covered so far), actual (money paid for that instalment), source. */
 export function schedule(state, d) {
   if (!d.firstDue) return [];
   // No periods but a due date = one lump-sum payment.
   const n = d.periods || 1;
   const rows = [];
-  for (let i = 0; i < n; i++) rows.push({ index: i, due: addMonths(d.firstDue, i), amount: periodAmount(d, i), paid: 0 });
-  fillInOrder(rows, d.paidBefore || 0);
+  for (let i = 0; i < n; i++) rows.push({ index: i, due: addMonths(d.firstDue, i), amount: periodAmount(d, i), paid: 0, actual: 0, txIds: [], fromHistory: false });
+  if (d.history) {
+    // A spread lowers only instalments after the recorded history: the ones in it were paid as recorded.
+    const after = Math.max(...d.history.map((h) => h.i)) + 1;
+    for (const h of d.history) if (rows[h.i]) { rows[h.i].fromHistory = true; payInstalment(rows, h.i, h.amount, h.extra, after); }
+  } else {
+    // Lump "paid before tracking": counts as whole instalments in order.
+    let a = d.paidBefore || 0;
+    for (const r of rows) {
+      if (a <= 0) break;
+      const take = Math.min(r.amount, a);
+      r.paid = take; r.actual = take; r.fromHistory = true; a -= take;
+    }
+  }
   const repays = state.txs.filter((t) => t.type === "repay" && t.debtId === d.id)
     .sort((x, y) => x.date.localeCompare(y.date) || String(x.id).localeCompare(String(y.id)));
   for (const t of repays) {
-    let a = t.amount;
-    if (t.extra === "spread") {
-      // The current instalment first, then the rest lowers every later one evenly.
-      const cur = rows.findIndex((r) => r.paid < r.amount);
-      if (cur >= 0) {
-        a = fillInOrder([rows[cur]], a);
-        a = spreadEvenly(rows.slice(cur + 1), a);
-      }
-    }
-    fillInOrder(rows, a);
+    const cur = rows.findIndex((r) => r.paid < r.amount);
+    if (cur < 0) { fillInOrder(rows, t.amount); continue; }
+    rows[cur].txIds.push(t.id);
+    payInstalment(rows, cur, t.amount, t.extra);
   }
   return rows.map((r) => ({ ...r, done: r.paid >= r.amount }));
+}
+
+/**
+ * Set what was actually paid for instalment i before tracking started (0 = nothing).
+ * Turns the lump "paid before" into per-instalment history the first time.
+ */
+export function setHistoryPayment(state, d, i, amount, extra = "next") {
+  let hist = d.history ? d.history.slice() : null;
+  if (!hist) {
+    hist = schedule({ ...state, txs: [] }, d).filter((r) => r.actual > 0).map((r) => ({ i: r.index, amount: r.actual }));
+  }
+  hist = hist.filter((e) => e.i !== i);
+  if (amount > 0) hist.push(extra === "spread" ? { i, amount, extra: "spread" } : { i, amount });
+  hist.sort((a, b) => a.i - b.i);
+  if (hist.length) d.history = hist; else delete d.history;
+  d.paidBefore = Math.min(d.total, hist.reduce((a, e) => a + e.amount, 0));
 }
 
 // Next unpaid period, or null if done / no schedule.
