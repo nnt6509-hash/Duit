@@ -105,7 +105,7 @@ function txRow(t) {
     <span class="grow">
       <div class="t1 ellipsis">${esc(txTitle(t))}</div>
       ${sub ? `<div class="t2 ellipsis">${esc(sub)}</div>` : ""}
-      <div class="tags">${tags}${t.source === "scan" ? '<span class="wtag plain">截圖</span>' : ""}</div>
+      <div class="tags">${tags}${t.source === "scan" ? '<span class="wtag plain">截圖</span>' : ""}${t.extra === "spread" ? '<span class="wtag plain">多還平均分攤</span>' : ""}</div>
     </span>
     <span class="right">${txAmount(t)}<div class="t3 num">${t.date.slice(11, 16)}</div></span>
   </button>`;
@@ -355,8 +355,9 @@ function viewDebt(id) {
     ${s.rem ? `<div class="btn-row"><button class="btn primary" data-act="repay" data-id="${id}">還款</button></div>` : ""}
   </div>
   ${sch.length ? `<div class="card"><h2>還款時間表</h2>${sch.map((p) => {
-    const status = p.done ? `<span class="badge green">已還</span>` : p.due < today ? `<span class="badge red">逾期</span>` : p.paid ? `<span class="badge amber">已還 ${money(p.paid)}</span>` : `<span class="badge">未還</span>`;
-    return `<div class="item"><span class="grow"><div>第 ${p.index + 1} 期</div><div class="tiny muted">${p.due}</div></span><span class="num small">${money(p.amount)}</span>${status}</div>`;
+    const status = p.done ? `<span class="badge green">已還</span>` : p.due < today ? `<span class="badge red">逾期</span>` : p.paid ? `<span class="badge amber">已預還 ${money(p.paid)}</span>` : `<span class="badge">未還</span>`;
+    const owe = !p.done && p.paid ? `<span class="right"><div class="num small">${money(p.amount - p.paid)}</div><div class="t3 num" style="text-decoration:line-through">${money(p.amount)}</div></span>` : `<span class="num small">${money(p.amount)}</span>`;
+    return `<div class="item"><span class="grow"><div>第 ${p.index + 1} 期</div><div class="tiny muted">${p.due}</div></span>${owe}${status}</div>`;
   }).join("")}</div>` : ""}
   <div class="card"><h2>還款紀錄</h2>${d.paidBefore ? `<div class="item"><span class="ico">✓</span><span class="grow">開始記帳前已還</span><span class="amt num">${money(d.paidBefore)}</span></div>` : ""}${repays.length || d.paidBefore ? txList(repays) : `<div class="empty">還沒有還款紀錄</div>`}</div>
   <p class="tiny faint" style="margin:0 4px 12px">${d.countAs === "purchase" ? "購買時已記為支出，還款不會再算進支出分析。" : "每次還款會算進「支出分析」的「" + esc(C(d.categoryId)?.name || "分期還款") + "」。"}</p>`;
@@ -599,22 +600,29 @@ function updateRepayPreview() {
   const debt = draft && D(draft.debtId);
   if (!el || !debt) return;
   const amount = toCents($("#f-amount").value.replace(/[^\d.,]/g, "")) || 0;
-  const p = S.previewRepay(state, debt, amount, draft.id);
+  const mode = draft.extra === "spread" ? "spread" : "next";
+  const p = S.previewRepay(state, debt, amount, draft.id, S.todayStr(), mode);
   const f = formatCents;
+  const canSpread = p.extra > 0 && !p.over && !!p.next && p.laterOpen > 1;
+  const choice = canSpread ? `<div class="label" style="margin:0 0 6px">多還的 ${f(p.extra)} 要怎麼算？</div>
+    <div class="seg" style="margin-bottom:8px"><button class="${mode === "next" ? "on" : ""}" data-act="d-extra" data-v="next">先抵下一期</button><button class="${mode === "spread" ? "on" : ""}" data-act="d-extra" data-v="spread">平均分到之後每期</button></div>` : "";
   let html;
   if (!amount) html = `這期要還 <b class="num">${f(p.owingNow)}</b>，多還的會自動算進下一期。`;
   else if (p.over > 0) html = `<span class="out">比剩下的欠款多 ${f(p.over)}</span>，最多只要還 <b class="num">${f(p.remainingBefore)}</b>。`;
   else if (!p.next) html = `這筆會<b>全部還清</b>。`;
   else if (amount < p.owingNow) html = `這期還差 <b class="num">${f(p.owingNow - amount)}</b>。`;
   else if (p.next.index === p.beforeIndex) html = `這期還差 <b class="num">${f(p.next.owing)}</b>。`;
-  else {
+  else if (mode === "spread" && canSpread) {
+    const less = p.next.owingBefore - p.next.owing;
+    html = `多還 <b class="num">${f(p.extra)}</b> 平均分到之後 ${p.laterOpen} 期，每期再少還約 <b class="num in">${f(less)}</b>。下一期 ${shortDate(p.next.due)} 要還 <b class="num">${f(p.next.owing)}</b> <span class="faint">（現在是 ${f(p.next.owingBefore)}）</span>，還剩 ${f(p.remainingAfter)}。`;
+  } else {
     const skipped = p.next.index - (p.beforeIndex ?? 0) - 1;
-    const line = p.next.owing < p.next.full
-      ? `下一期 ${shortDate(p.next.due)} 只要還 <b class="num in">${f(p.next.owing)}</b> <span class="faint">（原本 ${f(p.next.full)}）</span>`
+    const line = p.next.owing < p.next.owingBefore
+      ? `下一期 ${shortDate(p.next.due)} 只要還 <b class="num in">${f(p.next.owing)}</b> <span class="faint">（現在是 ${f(p.next.owingBefore)}）</span>`
       : `下一期 ${shortDate(p.next.due)} 要還 <b class="num">${f(p.next.owing)}</b>`;
     html = (p.extra ? `多還 <b class="num">${f(p.extra)}</b>${skipped > 0 ? `，之後 ${skipped} 期已經付好` : ""}。` : "這期還清。") + line + `，還剩 ${f(p.remainingAfter)}。`;
   }
-  el.innerHTML = html;
+  el.innerHTML = choice + html;
 }
 
 function openTxSheet(over) { draft = newDraft(over); renderTxSheet(); }
@@ -662,6 +670,7 @@ function saveDraft() {
     source: d.source || "manual",
   };
   if (d.inboxId || d.keepInboxId) tx.inboxId = d.inboxId || d.keepInboxId;
+  if (tx.type === "repay" && d.extra === "spread") tx.extra = "spread";
   if (tx.type === "repay") {
     const debt = D(tx.debtId);
     const rem = S.debtRemaining(state, debt) + (d.id ? state.txs.find((t) => t.id === d.id)?.amount || 0 : 0);
@@ -1085,8 +1094,9 @@ const actions = {
   },
   repay: ({ id }) => {
     const d = D(id), n = S.nextDue(state, d);
+    const last = state.txs.filter((t) => t.type === "repay" && t.debtId === id).sort((a, b) => b.date.localeCompare(a.date))[0];
     const bank = state.wallets.find((w) => w.type === "bank" && !w.archived);
-    openTxSheet({ type: "repay", debtId: id, amount: rmInput(n ? n.owing : S.debtRemaining(state, d)), walletId: bank?.id || state.wallets[0]?.id });
+    openTxSheet({ type: "repay", debtId: id, extra: last?.extra === "spread" ? "spread" : "next", amount: rmInput(n ? n.owing : S.debtRemaining(state, d)), walletId: bank?.id || state.wallets[0]?.id });
   },
   "transfer-to": ({ id }) => {
     const w = W(id), b = S.walletBalance(state, id);
@@ -1122,6 +1132,10 @@ const actions = {
     renderTxSheet();
   },
   "d-set": ({ k, v }) => { readDraftInputs(); if (k === "walletId") draft.walletGuessed = false; draft[k] = draft[k] === v && k === "categoryId" ? null : v; renderTxSheet(); },
+  "d-extra": ({ v }) => {
+    draft.extra = v === "spread" ? "spread" : "next";
+    updateRepayPreview();
+  },
   "d-amt": ({ v }) => {
     const input = $("#f-amount");
     if (!input) return;
