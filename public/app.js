@@ -1,6 +1,6 @@
 import * as S from "./store.js";
 import { parseReceipt, formatCents, toCents, merchantIcon } from "./parser.js";
-import { donut, barsV, dailyBars, installTooltips, SERIES, OTHER } from "./charts.js";
+import { donut, barsV, dailyBars, installTooltips, setHidden, SERIES, OTHER } from "./charts.js";
 import * as B from "./backup.js";
 
 let state = S.load();
@@ -8,7 +8,9 @@ const ui = { tab: "home", sub: null, statsMonth: S.monthKey(), inbox: [], showAr
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const money = (c) => formatCents(c);
+const HIDDEN = "RM ••••";
+// Every amount shown in the views goes through here, so "hide amounts" covers them all.
+const money = (c) => (state.settings.hideAmounts ? HIDDEN : formatCents(c));
 const rmInput = (c) => (c ? (c / 100).toFixed(2).replace(/\.00$/, "") : "");
 const parseRM = (s) => {
   const t = String(s || "").trim().replace(/^RM/i, "").trim();
@@ -29,6 +31,8 @@ const ICON = {
   up: svg('<path d="M7 17L17 7M9 7h8v8"/>', 13),
   down: svg('<path d="M7 7l10 10M17 9v8H9"/>', 13),
   chev: svg('<path d="M9 6l6 6-6 6"/>', 16),
+  eye: svg('<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>'),
+  eyeOff: svg('<path d="M10.6 5.1A10.4 10.4 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-2.6 3.5M6.6 6.6A17.4 17.4 0 0 0 2 12s3.6 7 10 7a9.7 9.7 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2M3 3l18 18"/>'),
 };
 const TYPE_LABEL = { expense: "支出", income: "收入", transfer: "轉帳", repay: "還款", adjust: "校正" };
 
@@ -137,7 +141,14 @@ function render() {
   }
 }
 
+function hideBtn() {
+  const h = state.settings.hideAmounts;
+  return `<button class="icon-btn" data-act="toggle-hide" aria-label="${h ? "顯示金額" : "隱藏金額"}" aria-pressed="${h}">${h ? ICON.eyeOff : ICON.eye}</button>`;
+}
+
 function renderInner() {
+  setHidden(state.settings.hideAmounts);
+  document.body.classList.toggle("hide-amounts", !!state.settings.hideAmounts);
   const view = $("#view");
   let html;
   if (ui.sub?.kind === "wallet") html = viewWallet(ui.sub.id);
@@ -180,7 +191,7 @@ function viewHome() {
   const fresh = !state.txs.length && state.wallets.every((w) => !w.opening);
   const wallets = state.wallets.filter((w) => !w.archived);
   return `
-  <div class="topbar"><h1>Duit</h1><div class="row" style="gap:8px"><button class="icon-btn" data-act="paste-scan" aria-label="貼上截圖記帳">${ICON.scan}</button><button class="icon-btn" data-act="settings" aria-label="設定">${ICON.gear}</button></div></div>
+  <div class="topbar"><h1>Duit</h1><div class="row" style="gap:8px">${hideBtn()}<button class="icon-btn" data-act="paste-scan" aria-label="貼上截圖記帳">${ICON.scan}</button><button class="icon-btn" data-act="settings" aria-label="設定">${ICON.gear}</button></div></div>
   ${S.readOnly ? `<div class="notice warn"><span class="grow">這份資料是較新版本的 Duit 存的，現在只能看。請連上網路，把 Duit 完全關掉再打開，就會更新。</span></div>` : ""}
   ${ui.inbox.length ? `<button class="notice" data-act="review-inbox"><b>${ui.inbox.length}</b><span class="grow">筆雙擊截圖待確認</span>${ICON.chev}</button>` : ""}
   ${isIOS && !standalone ? `<div class="notice warn"><span class="grow">按 Safari「分享」→「加入主畫面」，資料才不會被系統清掉</span></div>` : ""}
@@ -232,7 +243,7 @@ function viewWallets() {
   const visible = state.wallets.filter((w) => ui.showArchived || !w.archived);
   const archivedCount = state.wallets.filter((w) => w.archived).length;
   return `
-  <div class="topbar"><h1>錢包</h1><button class="icon-btn" data-act="new-wallet" aria-label="新增錢包">＋</button></div>
+  <div class="topbar"><h1>錢包</h1><div class="row" style="gap:8px">${hideBtn()}<button class="icon-btn" data-act="new-wallet" aria-label="新增錢包">${ICON.plus}</button></div></div>
   <div class="card">
     <div class="hero-label">所有錢包合計</div>
     <div class="hero-num num">${money(t.assets)}</div>
@@ -535,6 +546,7 @@ function renderTxSheet() {
   let body = "";
   if (d.type === "repay") {
     body = `<div class="label">還哪一筆</div><div class="chips">${activeDebts.map((x) => `<button class="chip ${x.id === d.debtId ? "on" : ""}" data-act="d-debt" data-v="${esc(x.id)}">${esc(x.name)}</button>`).join("")}</div>
+      ${d.debtId && D(d.debtId) ? repayHelper(D(d.debtId), d.id) : ""}
       <div class="label">從哪個錢包付</div>${walletChips("walletId", d.walletId)}`;
   } else if (d.type === "transfer") {
     body = `<div class="label">從</div>${walletChips("walletId", d.walletId)}<div class="label">到</div>${walletChips("toWalletId", d.toWalletId, d.walletId)}
@@ -564,7 +576,45 @@ function renderTxSheet() {
       ${d.inboxId ? `<button class="btn danger" data-act="d-discard">丟掉</button>` : ""}
       <button class="btn primary" data-act="d-save" style="flex:2">儲存</button>
     </div>`);
+  if (d.type === "repay") { $("#f-amount").addEventListener("input", updateRepayPreview); updateRepayPreview(); }
   if (!d.amount && !d.id) setTimeout(() => $("#f-amount")?.focus(), 250);
+}
+
+// Quick amounts + a live line saying what next month looks like after this repayment.
+function repayHelper(debt, editingId) {
+  const p = S.previewRepay(state, debt, 0, editingId);
+  const opts = [];
+  if (p.owingNow > 0) opts.push(["還這期", p.owingNow]);
+  const two = S.previewRepay(state, debt, p.owingNow, editingId);
+  if (two.next && p.owingNow + two.next.owing < p.remainingBefore) opts.push(["多還一期", p.owingNow + two.next.owing]);
+  if (p.remainingBefore > 0) opts.push(["全部還清", p.remainingBefore]);
+  return `<div class="chips">${opts.map(([label, c]) => `<button class="chip" data-act="d-amt" data-v="${c}">${label} <span class="muted num">${formatCents(c)}</span></button>`).join("")}</div>
+    <div id="repay-preview" class="repay-preview"></div>`;
+}
+
+function shortDate(day) { const [, m, dd] = day.split("-"); return `${+m}月${+dd}日`; }
+
+function updateRepayPreview() {
+  const el = $("#repay-preview");
+  const debt = draft && D(draft.debtId);
+  if (!el || !debt) return;
+  const amount = toCents($("#f-amount").value.replace(/[^\d.,]/g, "")) || 0;
+  const p = S.previewRepay(state, debt, amount, draft.id);
+  const f = formatCents;
+  let html;
+  if (!amount) html = `這期要還 <b class="num">${f(p.owingNow)}</b>，多還的會自動算進下一期。`;
+  else if (p.over > 0) html = `<span class="out">比剩下的欠款多 ${f(p.over)}</span>，最多只要還 <b class="num">${f(p.remainingBefore)}</b>。`;
+  else if (!p.next) html = `這筆會<b>全部還清</b>。`;
+  else if (amount < p.owingNow) html = `這期還差 <b class="num">${f(p.owingNow - amount)}</b>。`;
+  else if (p.next.index === p.beforeIndex) html = `這期還差 <b class="num">${f(p.next.owing)}</b>。`;
+  else {
+    const skipped = p.next.index - (p.beforeIndex ?? 0) - 1;
+    const line = p.next.owing < p.next.full
+      ? `下一期 ${shortDate(p.next.due)} 只要還 <b class="num in">${f(p.next.owing)}</b> <span class="faint">（原本 ${f(p.next.full)}）</span>`
+      : `下一期 ${shortDate(p.next.due)} 要還 <b class="num">${f(p.next.owing)}</b>`;
+    html = (p.extra ? `多還 <b class="num">${f(p.extra)}</b>${skipped > 0 ? `，之後 ${skipped} 期已經付好` : ""}。` : "這期還清。") + line + `，還剩 ${f(p.remainingAfter)}。`;
+  }
+  el.innerHTML = html;
 }
 
 function openTxSheet(over) { draft = newDraft(over); renderTxSheet(); }
@@ -1072,6 +1122,17 @@ const actions = {
     renderTxSheet();
   },
   "d-set": ({ k, v }) => { readDraftInputs(); if (k === "walletId") draft.walletGuessed = false; draft[k] = draft[k] === v && k === "categoryId" ? null : v; renderTxSheet(); },
+  "d-amt": ({ v }) => {
+    const input = $("#f-amount");
+    if (!input) return;
+    input.value = rmInput(+v);
+    draft.amount = input.value;
+    updateRepayPreview();
+  },
+  "toggle-hide": () => {
+    state.settings.hideAmounts = !state.settings.hideAmounts;
+    commit(state.settings.hideAmounts ? "已隱藏金額" : "已顯示金額");
+  },
   "d-debt": ({ v }) => {
     readDraftInputs();
     draft.debtId = v;

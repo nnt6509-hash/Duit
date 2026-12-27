@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { defaultState, walletBalance, totals, schedule, nextDue, debtRemaining, dueByMonthEnd, monthStats, addMonths, shiftMonth } from "../public/store.js";
+import { defaultState, walletBalance, totals, schedule, nextDue, debtRemaining, dueByMonthEnd, monthStats, addMonths, shiftMonth, previewRepay } from "../public/store.js";
 
 test("addMonths clamps month end", () => {
   assert.equal(addMonths("2026-01-31", 1), "2026-02-28");
@@ -102,4 +102,37 @@ test("countsAsSpending matches analysis rule", () => {
   assert.equal(countsAsSpending(s, { type: "repay", debtId: "p" }), false);
   assert.equal(countsAsSpending(s, { type: "repay", debtId: "r" }), true);
   assert.equal(countsAsSpending(s, { type: "transfer" }), false);
+});
+
+test("repaying more this month makes the next instalment smaller", () => {
+  const st = defaultState();
+  st.debts = [{ id: "d1", name: "iPhone", lender: "", total: 300000, periods: 6, perPeriod: 50000, firstDue: "2026-12-05", paidBefore: 0, countAs: "repayment", categoryId: "installment", note: "", createdAt: "2026-11-01T10:00" }];
+  const d = st.debts[0];
+  // pay exactly this period
+  let p = previewRepay(st, d, 50000, null, "2026-12-01");
+  assert.equal(p.owingNow, 50000);
+  assert.equal(p.extra, 0);
+  assert.equal(p.next.due, "2027-01-05");
+  assert.equal(p.next.owing, 50000);
+  // pay 80,000: 30,000 goes to January
+  p = previewRepay(st, d, 80000, null, "2026-12-01");
+  assert.equal(p.extra, 30000);
+  assert.equal(p.next.due, "2027-01-05");
+  assert.equal(p.next.owing, 20000);
+  // pay two full periods: January is skipped
+  p = previewRepay(st, d, 100000, null, "2026-12-01");
+  assert.equal(p.next.due, "2027-02-05");
+  assert.equal(p.next.owing, 50000);
+  // pay everything
+  p = previewRepay(st, d, 300000, null, "2026-12-01");
+  assert.equal(p.next, null);
+  assert.equal(p.remainingAfter, 0);
+  assert.equal(previewRepay(st, d, 310000, null, "2026-12-01").over, 10000);
+  // after saving, the real schedule matches the preview
+  st.txs.push({ id: "r1", type: "repay", amount: 80000, walletId: "bank", toWalletId: null, categoryId: null, debtId: "d1", merchant: "", note: "", date: "2026-12-01T10:00", source: "manual" });
+  const n = nextDue(st, d, "2026-12-02");
+  assert.equal(n.due, "2027-01-05");
+  assert.equal(n.owing, 20000);
+  // editing that repayment replaces its amount instead of adding to it
+  assert.equal(previewRepay(st, d, 50000, "r1", "2026-12-02").next.owing, 50000);
 });

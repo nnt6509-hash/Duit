@@ -7,6 +7,12 @@ import * as S from "../public/store.js";
 
 const FIXTURE = fs.readFileSync(new URL("./fixtures/v1-state.json", import.meta.url), "utf8");
 
+// Everything in the old data is still there unchanged. New fields added with defaults are fine.
+function assertKeeps(actual, original) {
+  for (const k of ["version", "wallets", "categories", "txs", "debts", "merchantMap"]) assert.deepEqual(actual[k], original[k], k);
+  for (const [k, v] of Object.entries(original.settings)) assert.deepEqual(actual.settings[k], v, "settings." + k);
+}
+
 function memStorage(init = {}) {
   const m = new Map(Object.entries(init));
   return {
@@ -26,7 +32,7 @@ test("data saved by v1 loads back with nothing lost", () => {
   assert.equal(state.dropped, 0);
   assert.equal(S.loadEvent, null);
   assert.equal(S.readOnly, false);
-  assert.deepEqual(JSON.parse(JSON.stringify(state)), original);
+  assertKeeps(JSON.parse(JSON.stringify(state)), original);
   // balances and debt maths read the same as before
   assert.equal(S.walletBalance(state, "tng"), 15000 - 1250 + 5000);
   assert.equal(S.debtRemaining(state, state.debts.find((d) => d.id === "d1")), 540000 - 135000 - 45000);
@@ -35,7 +41,7 @@ test("data saved by v1 loads back with nothing lost", () => {
 test("load + save round trip is stable", () => {
   const st = memStorage({ [S.STORAGE_KEY]: FIXTURE });
   S.save(S.load(st), st);
-  assert.deepEqual(JSON.parse(st.getItem(S.STORAGE_KEY)), JSON.parse(FIXTURE));
+  assertKeeps(JSON.parse(st.getItem(S.STORAGE_KEY)), JSON.parse(FIXTURE));
 });
 
 test("older data is copied aside before it is upgraded", () => {

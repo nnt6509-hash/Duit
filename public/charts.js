@@ -22,14 +22,14 @@ export function donut(segments, centerTop, centerBottom) {
     body = `<circle cx="${c}" cy="${c}" r="${(r0 + r1) / 2}" fill="none" stroke="var(--card-2)" stroke-width="${r1 - r0}"/>`;
   } else if (segments.length === 1) {
     const s = segments[0];
-    body = `<circle cx="${c}" cy="${c}" r="${(r0 + r1) / 2}" fill="none" stroke="${s.color}" stroke-width="${r1 - r0}" data-tip="${esc(s.label)} · ${formatCents(s.value)} · 100%"/>`;
+    body = `<circle cx="${c}" cy="${c}" r="${(r0 + r1) / 2}" fill="none" stroke="${s.color}" stroke-width="${r1 - r0}" data-tip="${esc(s.label)} · ${fc(s.value)} · 100%"/>`;
   } else {
     let a = 0;
     for (const s of segments) {
       const sweep = (s.value / total) * Math.PI * 2;
       if (sweep <= 0) continue;
       const pct = Math.round((s.value / total) * 1000) / 10;
-      body += `<path d="${arc(c, c, r0, r1, a, a + Math.min(sweep, Math.PI * 2 - 1e-4))}" fill="${s.color}" stroke="var(--card)" stroke-width="2" stroke-linejoin="round" data-tip="${esc(s.label)} · ${formatCents(s.value)} · ${pct}%"/>`;
+      body += `<path d="${arc(c, c, r0, r1, a, a + Math.min(sweep, Math.PI * 2 - 1e-4))}" fill="${s.color}" stroke="var(--card)" stroke-width="2" stroke-linejoin="round" data-tip="${esc(s.label)} · ${fc(s.value)} · ${pct}%"/>`;
       a += sweep;
     }
   }
@@ -47,7 +47,13 @@ function niceMax(v) {
   return 10 * p;
 }
 
+// Privacy mode: amounts become dots, bar shapes stay.
+let hidden = false;
+export function setHidden(v) { hidden = !!v; }
+const fc = (c) => (hidden ? "RM ••••" : formatCents(c));
+
 function shortMoney(cents) {
+  if (hidden) return "••";
   const rm = cents / 100;
   if (rm >= 10000) return `${Math.round(rm / 1000)}k`;
   if (rm >= 1000) return `${(rm / 1000).toFixed(1).replace(/\.0$/, "")}k`;
@@ -76,7 +82,7 @@ export function barsV(bars, { height = 170, color = "var(--series-1)", muted = "
       g += `<path d="M${x} ${padT + plotH}V${y + r}Q${x} ${y} ${x + r} ${y}H${x + bw - r}Q${x + bw} ${y} ${x + bw} ${y + r}V${padT + plotH}Z" fill="${fill}"/>`;
     }
     // Hit target spans the whole column, bigger than the mark.
-    g += `<rect x="${padL + step * i}" y="${padT}" width="${step}" height="${plotH + padB}" fill="transparent" data-tip="${esc(b.tip || `${b.label} · ${formatCents(b.value)}`)}"/>`;
+    g += `<rect x="${padL + step * i}" y="${padT}" width="${step}" height="${plotH + padB}" fill="transparent" data-tip="${esc(b.tip || `${b.label} · ${fc(b.value)}`)}"/>`;
     g += `<text x="${x + bw / 2}" y="${H - 6}" text-anchor="middle" ${b.highlight ? 'font-weight="700" style="fill:var(--text)"' : ""}>${esc(b.label)}</text>`;
     if (b.highlight && b.value) g += `<text x="${x + bw / 2}" y="${y - 5}" text-anchor="middle" style="fill:var(--text)" font-weight="600">${shortMoney(b.value)}</text>`;
   });
@@ -96,7 +102,7 @@ export function dailyBars(days, avg) {
     const x = padL + step * i + (step - bw) / 2, y = padT + plotH - h;
     const r = Math.min(2, h, bw / 2);
     if (h > 0) g += `<path d="M${x} ${padT + plotH}V${y + r}Q${x} ${y} ${x + r} ${y}H${x + bw - r}Q${x + bw} ${y} ${x + bw} ${y + r}V${padT + plotH}Z" fill="${d.future ? "var(--card-2)" : "var(--series-1)"}"/>`;
-    g += `<rect x="${padL + step * i}" y="${padT}" width="${step}" height="${plotH + padB}" fill="transparent" data-tip="${esc(d.label)} 日 · ${formatCents(d.value)}"/>`;
+    g += `<rect x="${padL + step * i}" y="${padT}" width="${step}" height="${plotH + padB}" fill="transparent" data-tip="${esc(d.label)} 日 · ${fc(d.value)}"/>`;
     if (d.tick) g += `<text x="${x + bw / 2}" y="${H - 3}" text-anchor="middle">${esc(d.tick)}</text>`;
   });
   if (avg > 0) {
